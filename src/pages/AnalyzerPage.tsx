@@ -2,6 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { extractTransactionsFromFile, suggestCategory } from '../lib/extractTransactions'
 import { isSupabaseConfigured, supabase } from '../lib/supabase'
+import {
+  addToIndex,
+  buildIndex,
+  checkStatement,
+  isDuplicate,
+  type IndexedTransaction,
+  type StatementCheck,
+  type TransactionIndex,
+} from '../lib/duplicateStatements'
 
 type Transaction = {
   id: string
@@ -9,6 +18,22 @@ type Transaction = {
   description: string
   amount: number
   category: string
+}
+
+type PreparedStatement = {
+  fileName: string
+  rows: Transaction[]
+}
+
+type DuplicateStatement = {
+  statement: PreparedStatement
+  check: StatementCheck
+}
+
+type DuplicatePrompt = {
+  fresh: PreparedStatement[]
+  duplicates: DuplicateStatement[]
+  notes: string[]
 }
 
 type DbCategory = {
@@ -86,7 +111,8 @@ function mergeCategories(current: string[], incoming: string[]): string[] {
 }
 
 export default function AnalyzerPage() {
-  const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([])
+  const [duplicatePrompt, setDuplicatePrompt] = useState<DuplicatePrompt | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [categories, setCategories] = useState<string[]>(BASE_CATEGORIES)
@@ -305,9 +331,40 @@ export default function AnalyzerPage() {
     setSelectedExportCategories((prev) => prev.filter((category) => exportableCategories.includes(category)))
   }, [exportableCategories])
 
+  // Reads every transaction already saved for this user (not just the 500 shown
+  // on screen) so a re-uploaded statement is caught even if it is old.
+  const loadDuplicateIndex = async (): Promise<TransactionIndex | null> => {
+    if (isPersistenceReady && supabase && userId) {
+      const saved: IndexedTransaction[] = []
+      const pageSize = 1000
+      for (let from = 0; ; from += pageSize) {
+        const { data, error: readError } = await supabase
+          .from('transactions')
+          .select('id, tx_date, amount, source_file')
+          .eq('user_id', userId)
+          .order('id', { ascending: true })
+          .range(from, from + pageSize - 1)
+
+        if (readError) {
+          setError(`Could not check for duplicate statements: ${readError.message}`)
+          return null
+        }
+
+        const rows = (data as Array<{ id: string | number; tx_date: string; amount: number | string; source_file: string | null }> | null) ?? []
+        for (const row of rows) {
+          saved.push({ id: String(row.id), date: row.tx_date, amount: Number(row.amount), source: row.source_file })
+        }
+        if (rows.length < pageSize) break
+      }
+      return buildIndex(saved)
+    }
+
+    return buildIndex(transactions.map((tx) => ({ id: tx.id, date: tx.date, amount: tx.amount })))
+  }
+
   const handleExtract = async () => {
-    if (!selectedFile) {
-      setError('Choose a statement file first (.csv, .tsv, or text export).')
+    if (selectedFiles.length === 0) {
+      setError('Choose one or more statement files first (.csv, .tsv, .xlsx, or .pdf).')
       return
     }
 
@@ -318,17 +375,6 @@ export default function AnalyzerPage() {
     try {
       // Enable debug mode for troubleshooting (check browser console)
       ;(window as any).__DEBUG_PARSE__ = true
-      
-      const parsed = await extractTransactionsFromFile(selectedFile)
-      
-      if (parsed.length === 0) {
-        const debugMsg = `No transactions were found. The parser tried CSV, text, statement, adjacent line, loose PDF, and brute force methods. Check the browser console (F12 → Console tab) for "[PARSE DEBUG]" logs to see which parsers were attempted. File: ${selectedFile.name} (${(selectedFile.size / 1024).toFixed(1)}KB)`
-        setError(debugMsg)
-        setTransactions([])
-        setIsExtracting(false)
-        console.warn('Parsing failed - check console logs above for details')
-        return
-      }
 
       const applyPayeeRule = (description: string): string | null => {
         const lower = description.toLowerCase()
@@ -340,87 +386,224 @@ export default function AnalyzerPage() {
         return null
       }
 
-      const next = parsed.map((tx, index) => {
-        // Priority: 1) category in file, 2) matched payee rule, 3) heuristic suggestion
-        const category =
-          (tx.category && tx.category.trim())
-            ? tx.category.trim()
-            : applyPayeeRule(tx.description) ?? suggestCategory(tx.description, tx.amount)
-        return {
-          ...tx,
-          id: `${tx.date}-${index}-${Math.random().toString(36).slice(2, 8)}`,
-          category,
-        }
-      })
+      // 1. Read every selected file.
+      const prepared: PreparedStatement[] = []
+      const unreadable: string[] = []
 
-      const importedCategories = Array.from(
-        new Set(
-          next
-            .map((tx) => tx.category.trim())
-            .filter(Boolean),
-        ),
-      )
-
-      const missingImportedCategories = importedCategories.filter(
-        (candidate) => !categories.some((existing) => existing.toLowerCase() === candidate.toLowerCase()),
-      )
-
-      if (missingImportedCategories.length > 0) {
-        setCategories((prev) => mergeCategories(prev, missingImportedCategories))
-
-        if (isPersistenceReady && supabase && userId) {
-          const { error: categoryInsertError } = await supabase.from('categories').insert(
-            missingImportedCategories.map((name) => ({
-              user_id: userId,
-              name,
-              is_default: false,
-            })),
-          )
-
-          if (categoryInsertError && categoryInsertError.code !== '23505') {
-            setError(categoryInsertError.message)
+      for (const file of selectedFiles) {
+        try {
+          const parsed = await extractTransactionsFromFile(file)
+          if (parsed.length === 0) {
+            unreadable.push(file.name)
+            continue
           }
+          prepared.push({
+            fileName: file.name,
+            rows: parsed.map((tx, index) => ({
+              ...tx,
+              id: `${tx.date}-${index}-${Math.random().toString(36).slice(2, 8)}`,
+              // Priority: 1) category in file, 2) matched payee rule, 3) heuristic suggestion
+              category:
+                tx.category && tx.category.trim()
+                  ? tx.category.trim()
+                  : applyPayeeRule(tx.description) ?? suggestCategory(tx.description, tx.amount),
+            })),
+          })
+        } catch (fileError) {
+          console.warn(`Could not read ${file.name}`, fileError)
+          unreadable.push(file.name)
         }
       }
 
+      if (prepared.length === 0) {
+        setError(
+          `No transactions were found in ${unreadable.join(', ')}. Supported formats: CSV, TSV, Excel (.xlsx), and PDF statements. Check the browser console (F12, Console tab) for "[PARSE DEBUG]" logs.`,
+        )
+        return
+      }
+
+      // 2. Compare each statement with what is already saved, and with the
+      //    other files in this same upload.
+      const savedIndex = await loadDuplicateIndex()
+      if (!savedIndex) return
+
+      const batchIndex = buildIndex([])
+      const fresh: PreparedStatement[] = []
+      const alreadyLoaded: DuplicateStatement[] = []
+      const repeatedInUpload: string[] = []
+
+      for (const statement of prepared) {
+        const inUpload = checkStatement(statement.rows, batchIndex)
+        if (isDuplicate(inUpload)) {
+          repeatedInUpload.push(statement.fileName)
+          continue
+        }
+
+        const vsSaved = checkStatement(statement.rows, savedIndex)
+        if (isDuplicate(vsSaved)) {
+          alreadyLoaded.push({ statement, check: vsSaved })
+        } else {
+          fresh.push(statement)
+        }
+
+        statement.rows.forEach((row, index) =>
+          addToIndex(batchIndex, { id: `${statement.fileName}#${index}`, date: row.date, amount: row.amount }),
+        )
+      }
+
+      const notes: string[] = []
+      if (repeatedInUpload.length > 0) {
+        notes.push(`Skipped ${repeatedInUpload.join(', ')} (same statement selected twice in this upload).`)
+      }
+      if (unreadable.length > 0) {
+        notes.push(`No transactions found in ${unreadable.join(', ')}.`)
+      }
+
+      // 3. Ask before touching anything that is already loaded.
+      if (alreadyLoaded.length > 0) {
+        setDuplicatePrompt({ fresh, duplicates: alreadyLoaded, notes })
+        return
+      }
+
+      await saveStatements(fresh, [], notes)
+    } catch (extractError) {
+      console.error(extractError)
+      setError('Could not process these files. Supported formats: CSV, TSV, Excel (.xlsx), and text-layer PDFs.')
+    } finally {
+      setIsExtracting(false)
+    }
+  }
+
+  // Saves the new statements. Any statement in `reloads` first has its
+  // previously loaded copy removed, so reloading never doubles transactions.
+  const saveStatements = async (
+    fresh: PreparedStatement[],
+    reloads: DuplicateStatement[],
+    notes: string[],
+  ) => {
+    const toLoad = [...fresh, ...reloads.map((item) => item.statement)]
+    const skippedNote = notes.join(' ')
+
+    if (toLoad.length === 0) {
+      setMessage(skippedNote || 'Nothing new to load.')
+      return
+    }
+
+    const allRows = toLoad.flatMap((statement) => statement.rows)
+
+    const importedCategories = Array.from(new Set(allRows.map((tx) => tx.category.trim()).filter(Boolean)))
+    const missingImportedCategories = importedCategories.filter(
+      (candidate) => !categories.some((existing) => existing.toLowerCase() === candidate.toLowerCase()),
+    )
+
+    if (missingImportedCategories.length > 0) {
+      setCategories((prev) => mergeCategories(prev, missingImportedCategories))
+
       if (isPersistenceReady && supabase && userId) {
-        const payload = next.map((tx) => ({
+        const { error: categoryInsertError } = await supabase.from('categories').insert(
+          missingImportedCategories.map((name) => ({
+            user_id: userId,
+            name,
+            is_default: false,
+          })),
+        )
+
+        if (categoryInsertError && categoryInsertError.code !== '23505') {
+          setError(categoryInsertError.message)
+        }
+      }
+    }
+
+    const idsToReplace = reloads.flatMap((item) => item.check.matchedIds)
+    const replacedIdSet = new Set(idsToReplace)
+
+    if (isPersistenceReady && supabase && userId) {
+      for (let i = 0; i < idsToReplace.length; i += 200) {
+        const chunk = idsToReplace.slice(i, i + 200)
+        const { error: deleteError } = await supabase
+          .from('transactions')
+          .delete()
+          .in('id', chunk)
+          .eq('user_id', userId)
+
+        if (deleteError) {
+          setError(`Could not remove the earlier copy before reloading: ${deleteError.message}`)
+          return
+        }
+      }
+
+      const payload = toLoad.flatMap((statement) =>
+        statement.rows.map((tx) => ({
           user_id: userId,
           tx_date: tx.date,
           description: tx.description,
           amount: tx.amount,
           category_name: tx.category,
-          source_file: selectedFile.name,
-        }))
+          source_file: statement.fileName,
+        })),
+      )
 
-        const { data: insertedRows, error: insertError } = await supabase
-          .from('transactions')
-          .insert(payload)
-          .select('id, tx_date, description, amount, category_name')
+      const { data: insertedRows, error: insertError } = await supabase
+        .from('transactions')
+        .insert(payload)
+        .select('id, tx_date, description, amount, category_name')
 
-        if (insertError) {
-          setError(insertError.message)
-          setIsExtracting(false)
-          return
-        }
-
-        const persistedTransactions = ((insertedRows as DbTransaction[]) ?? []).map((item) => ({
-          id: item.id,
-          date: item.tx_date,
-          description: item.description,
-          amount: item.amount,
-          category: item.category_name,
-        }))
-
-        setTransactions((prev) => sortTransactionsDescending([...persistedTransactions, ...prev]))
-        setMessage('Transactions extracted and saved to your account.')
-      } else {
-        setTransactions(sortTransactionsDescending(next))
-        setMessage('Transactions extracted in local mode. Configure Supabase tables to persist data.')
+      if (insertError) {
+        setError(insertError.message)
+        return
       }
-    } catch {
-      setError('Could not process this file. Supported formats: CSV, TSV, Excel (.xlsx), and text-layer PDFs.')
-      setTransactions([])
+
+      const persistedTransactions = ((insertedRows as DbTransaction[]) ?? []).map((item) => ({
+        id: String(item.id),
+        date: item.tx_date,
+        description: item.description,
+        amount: Number(item.amount),
+        category: item.category_name,
+      }))
+
+      setTransactions((prev) =>
+        sortTransactionsDescending([
+          ...persistedTransactions,
+          ...prev.filter((tx) => !replacedIdSet.has(String(tx.id))),
+        ]),
+      )
+    } else {
+      setTransactions((prev) =>
+        sortTransactionsDescending([...allRows, ...prev.filter((tx) => !replacedIdSet.has(tx.id))]),
+      )
+    }
+
+    const loadedNames = toLoad.map((statement) => statement.fileName)
+    const parts = [
+      `Loaded ${allRows.length} transaction${allRows.length === 1 ? '' : 's'} from ${loadedNames.length} statement${loadedNames.length === 1 ? '' : 's'}.`,
+    ]
+    if (reloads.length > 0) {
+      parts.push(`Reloaded ${reloads.map((item) => item.statement.fileName).join(', ')} (earlier copy replaced).`)
+    }
+    if (!(isPersistenceReady && supabase && userId)) {
+      parts.push('Local mode: configure Supabase tables to persist data.')
+    }
+    if (skippedNote) parts.push(skippedNote)
+    setMessage(parts.join(' '))
+
+    setSelectedFiles([])
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }
+
+  const handleDuplicateDecision = async (reload: boolean) => {
+    if (!duplicatePrompt) return
+    const { fresh, duplicates, notes } = duplicatePrompt
+    setDuplicatePrompt(null)
+    setIsExtracting(true)
+    try {
+      if (reload) {
+        await saveStatements(fresh, duplicates, notes)
+      } else {
+        const skipped = `Skipped ${duplicates.length} statement${duplicates.length === 1 ? '' : 's'} already loaded: ${duplicates
+          .map((item) => item.statement.fileName)
+          .join(', ')}.`
+        await saveStatements(fresh, [], [skipped, ...notes])
+      }
     } finally {
       setIsExtracting(false)
     }
@@ -898,7 +1081,7 @@ export default function AnalyzerPage() {
           description: tx.description,
           amount: tx.amount,
           category_name: tx.category,
-          source_file: selectedFile?.name ?? 'manual-hard-save',
+          source_file: 'manual-hard-save',
         }))
         .filter((row) => !existing.has(signature(row)))
 
@@ -949,7 +1132,7 @@ export default function AnalyzerPage() {
 
     setTransactions([])
     setTransactionSearchTerm('')
-    setSelectedFile(null)
+    setSelectedFiles([])
     if (fileInputRef.current) fileInputRef.current.value = ''
     setMessage('All transactions erased.')
   }
@@ -968,7 +1151,7 @@ export default function AnalyzerPage() {
 
       <section className="card">
         <h2>Statement Upload</h2>
-        <p className="muted">Upload a CSV, TSV, Excel (.xlsx), or PDF statement to extract transactions automatically.</p>
+        <p className="muted">Upload one or more CSV, TSV, Excel (.xlsx), or PDF statements to extract transactions automatically. Statements that were already loaded are flagged before anything is saved.</p>
         {isLoadingSavedData ? <p className="muted">Loading your saved data...</p> : null}
         {!isLoadingSavedData && isPersistenceReady ? (
           <p className="muted">Persistence is active. Extracted transactions are saved to Supabase.</p>
@@ -981,8 +1164,9 @@ export default function AnalyzerPage() {
           <input
             ref={fileInputRef}
             type="file"
+            multiple
             accept=".csv,.tsv,.txt,.xlsx,.pdf,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf"
-            onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)}
+            onChange={(event) => setSelectedFiles(Array.from(event.target.files ?? []))}
           />
           <button type="button" onClick={handleExtract} disabled={isExtracting}>
             {isExtracting ? 'Extracting...' : 'Extract Transactions'}
@@ -997,7 +1181,12 @@ export default function AnalyzerPage() {
           </button>
         </div>
 
-        {selectedFile ? <p className="muted">Selected file: {selectedFile.name}</p> : null}
+        {selectedFiles.length > 0 ? (
+          <p className="muted">
+            Selected {selectedFiles.length === 1 ? 'file' : `${selectedFiles.length} files`}:{' '}
+            {selectedFiles.map((file) => file.name).join(', ')}
+          </p>
+        ) : null}
         {error ? <p className="status error">{error}</p> : null}
         {message ? <p className="status success">{message}</p> : null}
       </section>
@@ -1249,6 +1438,50 @@ export default function AnalyzerPage() {
           </>
         ) : null}
       </section>
+
+      {duplicatePrompt && (
+        <div className="modal-overlay" onClick={() => setDuplicatePrompt(null)}>
+          <div className="modal-content modal-wide" onClick={(e) => e.stopPropagation()}>
+            <h3>
+              {duplicatePrompt.duplicates.length === 1
+                ? 'This statement was already loaded'
+                : `${duplicatePrompt.duplicates.length} statements were already loaded`}
+            </h3>
+            <ul className="duplicate-list">
+              {duplicatePrompt.duplicates.map(({ statement, check }) => (
+                <li key={statement.fileName}>
+                  <strong>{statement.fileName}</strong>
+                  <span className="muted">
+                    {check.matched} of {check.total} transactions are already in your account
+                    {check.previousSources.length > 0 ? ` (from ${check.previousSources.join(', ')})` : ''}.
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p>
+              Do you want to reload {duplicatePrompt.duplicates.length === 1 ? 'it' : 'them'}? Reloading replaces the
+              copy already saved, so nothing is doubled.
+            </p>
+            {duplicatePrompt.fresh.length > 0 ? (
+              <p className="muted">
+                Either way, {duplicatePrompt.fresh.length} new statement{duplicatePrompt.fresh.length === 1 ? '' : 's'} will
+                be loaded: {duplicatePrompt.fresh.map((item) => item.fileName).join(', ')}.
+              </p>
+            ) : null}
+            <div className="modal-buttons">
+              <button type="button" className="secondary" onClick={() => setDuplicatePrompt(null)}>
+                Cancel
+              </button>
+              <button type="button" onClick={() => void handleDuplicateDecision(true)}>
+                Yes, reload
+              </button>
+              <button type="button" className="primary" onClick={() => void handleDuplicateDecision(false)}>
+                {duplicatePrompt.fresh.length > 0 ? 'No, load only new statements' : 'No, skip'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {categoryChangeModal && (
         <div className="modal-overlay" onClick={handleCancelCategoryChange}>

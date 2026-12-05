@@ -481,3 +481,30 @@ button.danger-small:hover {
   cursor: not-allowed;
 }
 
+
+.modal-content.modal-wide {
+  max-width: 520px;
+}
+
+.duplicate-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1rem;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.duplicate-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.duplicate-list li .muted {
+  font-size: 0.85rem;
+  color: #64748b;
+}
