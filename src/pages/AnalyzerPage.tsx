@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { extractTransactionsFromFile, suggestCategory } from '../lib/extractTransactions'
+import { extractTransactionsFromFile, lastPdfProblem, suggestCategory } from '../lib/extractTransactions'
 import { isSupabaseConfigured, supabase } from '../lib/supabase'
 import {
   addToIndex,
@@ -394,7 +394,7 @@ export default function AnalyzerPage() {
         try {
           const parsed = await extractTransactionsFromFile(file)
           if (parsed.length === 0) {
-            unreadable.push(file.name)
+            unreadable.push(lastPdfProblem && file.name.toLowerCase().endsWith('.pdf') ? `${file.name} (${lastPdfProblem})` : file.name)
             continue
           }
           prepared.push({

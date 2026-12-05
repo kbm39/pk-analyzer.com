@@ -497,7 +497,7 @@ async function extractPdfText(
   buffer: ArrayBuffer,
   disableWorker = false,
 ): Promise<string> {
-  const pdf = await pdfjsLib.getDocument({ data: buffer, disableWorker }).promise
+  const pdf = await pdfjsLib.getDocument({ data: buffer.slice(0), disableWorker }).promise
   let fullText = ''
 
   for (let i = 1; i <= pdf.numPages; i += 1) {
@@ -572,7 +572,7 @@ async function extractPdfTextWithOcr(buffer: ArrayBuffer): Promise<string> {
       import('tesseract.js'),
     ])
 
-    const pdf = await pdfjsLib.getDocument({ data: buffer, disableWorker: true } as any).promise
+    const pdf = await pdfjsLib.getDocument({ data: buffer.slice(0), disableWorker: true } as any).promise
     const pageLimit = Math.min(pdf.numPages, 20)
     let fullText = ''
 
@@ -640,7 +640,7 @@ async function parsePdf(buffer: ArrayBuffer): Promise<ParsedTransaction[]> {
 
   if (!fullText.trim()) {
     debugLog('Attempting OCR fallback...')
-    fullText = await extractPdfTextWithOcr(buffer)
+    fullText = await safeOcr(buffer)
     debugLog('OCR extraction completed', { length: fullText.length })
   }
 
@@ -719,7 +719,7 @@ async function parsePdf(buffer: ArrayBuffer): Promise<ParsedTransaction[]> {
   // Text was extracted but all parsers failed — the embedded text may be garbage/unstructured.
   // Fall back to OCR unconditionally on the original buffer.
   debugLog('All text parsers failed — attempting OCR as final fallback on original buffer...')
-  const ocrText = await extractPdfTextWithOcr(buffer)
+  const ocrText = await safeOcr(buffer)
   debugLog('OCR final fallback text length', { length: ocrText.length, firstChars: ocrText.slice(0, 200) })
 
   if (!ocrText.trim()) {
@@ -770,7 +770,20 @@ async function parsePdf(buffer: ArrayBuffer): Promise<ParsedTransaction[]> {
   return []
 }
 
+async function safeOcr(buffer: ArrayBuffer): Promise<string> {
+  try {
+    return await extractPdfTextWithOcr(buffer)
+  } catch (e) {
+    debugLog('OCR failed', { error: String(e) })
+    return ''
+  }
+}
+
+/** Why the last PDF read failed, shown to the user. Empty when nothing failed. */
+export let lastPdfProblem = ''
+
 async function parseWithClaude(buffer: ArrayBuffer): Promise<ParsedTransaction[]> {
+  lastPdfProblem = ''
   const bytes = new Uint8Array(buffer)
   const chunkSize = 8192
   let binary = ''
@@ -779,27 +792,49 @@ async function parseWithClaude(buffer: ArrayBuffer): Promise<ParsedTransaction[]
   }
   const pdfBase64 = btoa(binary)
 
-  const res = await fetch('/api/parse-transactions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pdfBase64 }),
-  })
-  if (!res.ok) return []
-  const data = await res.json() as { transactions?: unknown[] }
-  if (!Array.isArray(data.transactions)) return []
-  return data.transactions
-    .filter(
-      (t): t is { date: string; description: string; amount: number } =>
-        typeof t === 'object' &&
-        t !== null &&
-        typeof (t as Record<string, unknown>).date === 'string' &&
-        typeof (t as Record<string, unknown>).description === 'string' &&
-        typeof (t as Record<string, unknown>).amount === 'number',
-    )
-    .map((t) => ({ date: t.date, description: t.description, amount: t.amount }))
+  if (!pdfBase64) {
+    lastPdfProblem = 'The PDF could not be read in the browser (empty file data).'
+    return []
+  }
+
+  let res: Response
+  try {
+    res = await fetch('/api/parse-transactions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pdfBase64 }),
+    })
+  } catch (e) {
+    lastPdfProblem = `Could not reach the statement reader (${String(e)}).`
+    return []
+  }
+
+  const data = (await res.json().catch(() => ({}))) as { transactions?: unknown[]; error?: string }
+  if (!res.ok) {
+    lastPdfProblem = `The statement reader returned an error: ${data.error ?? `HTTP ${res.status}`}.`
+    return []
+  }
+  if (!Array.isArray(data.transactions)) {
+    lastPdfProblem = data.error ?? 'The statement reader sent back no transaction list.'
+    return []
+  }
+
+  const cleaned: ParsedTransaction[] = []
+  for (const item of data.transactions) {
+    if (!item || typeof item !== 'object') continue
+    const t = item as Record<string, unknown>
+    const amount = typeof t.amount === 'number' ? t.amount : Number(String(t.amount ?? '').replace(/[$,\s]/g, ''))
+    if (typeof t.date !== 'string' || !Number.isFinite(amount)) continue
+    cleaned.push({ date: t.date, description: String(t.description ?? '').trim() || 'Unknown', amount })
+  }
+  if (cleaned.length === 0) {
+    lastPdfProblem = `The statement reader found ${data.transactions.length} items but none had a usable date and amount.`
+  }
+  return cleaned
 }
 
 export async function extractTransactionsFromFile(file: File): Promise<ParsedTransaction[]> {
+  lastPdfProblem = ''
   const lowerName = file.name.toLowerCase()
   debugLog(`Processing file: ${file.name} (${file.size} bytes)`)
 

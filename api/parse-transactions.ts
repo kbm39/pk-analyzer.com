@@ -28,7 +28,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       },
       body: JSON.stringify({
         model: 'claude-sonnet-4-6',
-        max_tokens: 4096,
+        max_tokens: 16000,
         messages: [
           {
             role: 'user',
@@ -63,17 +63,48 @@ Return ONLY the JSON array, no explanation. Example: [{"date":"2023-01-15","desc
     const raw = data.content?.[0]?.text ?? ''
     console.log('Claude response (first 200 chars):', raw.slice(0, 200))
 
-    const match = raw.match(/\[[\s\S]*\]/)
-    if (!match) {
-      console.log('No JSON array found in response')
-      return res.status(200).json({ transactions: [] })
+    if (data.stop_reason === 'max_tokens') {
+      console.warn('Claude response was cut off at max_tokens; keeping the complete rows')
     }
 
-    const transactions = JSON.parse(match[0])
+    const transactions = extractJsonArray(raw)
+    if (!transactions) {
+      console.log('No JSON array found in response')
+      return res.status(200).json({ transactions: [], error: 'Claude did not return a transaction list for this PDF.' })
+    }
+
     console.log(`Parsed ${transactions.length} transactions`)
     return res.status(200).json({ transactions })
   } catch (err) {
     console.error('Handler error:', String(err))
     return res.status(500).json({ error: String(err) })
   }
+}
+
+// Pulls the JSON array out of Claude's reply. Handles ```json fences and, if the
+// reply was cut off partway, keeps every complete {...} row before the cut.
+function extractJsonArray(raw: string): unknown[] | null {
+  const text = raw.replace(/```(?:json)?/gi, '')
+  const start = text.indexOf('[')
+  if (start === -1) return null
+
+  const end = text.lastIndexOf(']')
+  if (end > start) {
+    try {
+      const parsed = JSON.parse(text.slice(start, end + 1))
+      if (Array.isArray(parsed)) return parsed
+    } catch {
+      // fall through to row-by-row recovery
+    }
+  }
+
+  const rows: unknown[] = []
+  for (const match of text.slice(start).matchAll(/\{[^{}]*\}/g)) {
+    try {
+      rows.push(JSON.parse(match[0]))
+    } catch {
+      // skip a broken row
+    }
+  }
+  return rows.length > 0 ? rows : null
 }
