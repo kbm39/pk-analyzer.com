@@ -94,6 +94,38 @@ function slugifyFilePart(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'export'
 }
 
+// Turns a transaction description into a payee pattern that will also match
+// future charges from the same payee. Store numbers, reference codes and dates
+// change from charge to charge, so the pattern stops at the first word that
+// contains a digit or a * / # marker: "STARBUCKS STORE 12345" -> "starbucks store",
+// "AMAZON MKTPL*AB12C" -> "amazon mktpl".
+function payeePatternFor(description: string): string {
+  // Drop card-processor prefixes shared by many unrelated businesses
+  // ("SQ *" Square, "TST*" Toast, "PY *", "SP *", "PAYPAL *", ...).
+  const cleaned = description
+    .trim()
+    .toLowerCase()
+    .replace(/^(sq|tst|py|sp|pp|paypal|dd|ckc|toast|square)\s*\*\s*/, '')
+  const words = cleaned.split(/\s+/).filter(Boolean)
+  const kept: string[] = []
+  for (const word of words) {
+    const cut = word.search(/[0-9*#]/)
+    if (cut === -1) {
+      kept.push(word)
+      continue
+    }
+    if (kept.length === 0) {
+      // A name that starts with a digit ("7-eleven", "1-800-flowers") is kept whole.
+      kept.push(word)
+      continue
+    }
+    if (cut > 0) kept.push(word.slice(0, cut))
+    break
+  }
+  const pattern = kept.join(' ').replace(/[\s\-.,:;]+$/, '').trim()
+  return pattern.length >= 3 ? pattern : description.trim().toLowerCase()
+}
+
 function mergeCategories(current: string[], incoming: string[]): string[] {
   const seen = new Set(current.map((value) => value.toLowerCase()))
   const next = [...current]
@@ -376,14 +408,17 @@ export default function AnalyzerPage() {
       // Enable debug mode for troubleshooting (check browser console)
       ;(window as any).__DEBUG_PARSE__ = true
 
+      // The longest matching pattern wins, so "amazon prime" beats "amazon".
       const applyPayeeRule = (description: string): string | null => {
         const lower = description.toLowerCase()
+        let best: PayeeRule | null = null
         for (const rule of payeeRules) {
-          if (lower.includes(rule.payee_pattern.toLowerCase())) {
-            return rule.category_name
+          const pattern = rule.payee_pattern.toLowerCase()
+          if (pattern && lower.includes(pattern) && (!best || pattern.length > best.payee_pattern.length)) {
+            best = rule
           }
         }
-        return null
+        return best ? best.category_name : null
       }
 
       // 1. Read every selected file.
@@ -402,11 +437,11 @@ export default function AnalyzerPage() {
             rows: parsed.map((tx, index) => ({
               ...tx,
               id: `${tx.date}-${index}-${Math.random().toString(36).slice(2, 8)}`,
-              // Priority: 1) category in file, 2) matched payee rule, 3) heuristic suggestion
+              // Priority: 1) your payee rules (including categories you changed by hand),
+              // 2) category in the file, 3) heuristic suggestion
               category:
-                tx.category && tx.category.trim()
-                  ? tx.category.trim()
-                  : applyPayeeRule(tx.description) ?? suggestCategory(tx.description, tx.amount),
+                applyPayeeRule(tx.description) ??
+                (tx.category && tx.category.trim() ? tx.category.trim() : suggestCategory(tx.description, tx.amount)),
             })),
           })
         } catch (fileError) {
@@ -746,14 +781,108 @@ export default function AnalyzerPage() {
     await supabase.auth.signOut()
   }
 
+  // Saves (or updates) a payee rule so future uploads from this payee get this category.
+  const rememberPayeeCategory = async (description: string, category: string): Promise<string | null> => {
+    const pattern = payeePatternFor(description)
+    if (!pattern) return null
+
+    const existing = payeeRules.find((r) => r.payee_pattern.toLowerCase() === pattern.toLowerCase())
+    if (existing && existing.category_name === category) return pattern
+
+    if (isPersistenceReady && supabase && userId) {
+      if (existing) {
+        const { error: updateError } = await supabase
+          .from('payee_rules')
+          .update({ category_name: category })
+          .eq('user_id', userId)
+          .eq('payee_pattern', existing.payee_pattern)
+        if (updateError && !isMissingPayeeRulesTableError(updateError)) {
+          setError(`Category changed, but the rule for future uploads was not saved: ${updateError.message}`)
+          return null
+        }
+      } else {
+        const { data, error: insertError } = await supabase
+          .from('payee_rules')
+          .insert({ user_id: userId, payee_pattern: pattern, category_name: category })
+          .select('id, payee_pattern, category_name')
+          .single()
+        if (insertError && !isMissingPayeeRulesTableError(insertError)) {
+          setError(`Category changed, but the rule for future uploads was not saved: ${insertError.message}`)
+          return null
+        }
+        if (data) {
+          const row = data as DbPayeeRule
+          setPayeeRules((prev) => [...prev, { id: String(row.id), payee_pattern: row.payee_pattern, category_name: row.category_name }])
+          return pattern
+        }
+      }
+    }
+
+    setPayeeRules((prev) =>
+      existing
+        ? prev.map((r) => (r.id === existing.id ? { ...r, category_name: category } : r))
+        : [...prev, { id: `local-${Date.now()}`, payee_pattern: pattern, category_name: category }],
+    )
+    return pattern
+  }
+
+  const applyCategoryChange = async (
+    transactionId: string,
+    payee: string,
+    newCategory: string,
+    applyToAll: boolean,
+  ) => {
+    setError('')
+    setApplyingCategoryChange(true)
+
+    try {
+      const ids = applyToAll
+        ? transactions.filter((tx) => tx.description.toLowerCase() === payee.toLowerCase()).map((tx) => tx.id)
+        : [transactionId]
+
+      if (isPersistenceReady && supabase && userId) {
+        const { error: updateError } = await supabase
+          .from('transactions')
+          .update({ category_name: newCategory })
+          .in('id', ids)
+          .eq('user_id', userId)
+
+        if (updateError) {
+          setError(updateError.message)
+          return
+        }
+      }
+
+      const idSet = new Set(ids)
+      setTransactions((prev) => prev.map((tx) => (idSet.has(tx.id) ? { ...tx, category: newCategory } : tx)))
+
+      const pattern = await rememberPayeeCategory(payee, newCategory)
+      const changed = applyToAll
+        ? `Updated ${ids.length} transaction${ids.length === 1 ? '' : 's'} for "${payee}" to ${newCategory}.`
+        : `Changed to ${newCategory}.`
+      setMessage(pattern ? `${changed} Future uploads matching "${pattern}" will use ${newCategory}.` : changed)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unknown error')
+    } finally {
+      setCategoryChangeModal(null)
+      setApplyingCategoryChange(false)
+    }
+  }
+
   const handleCategoryChange = (transactionId: string, newCategory: string) => {
     const transaction = transactions.find((tx) => tx.id === transactionId)
-    if (!transaction) return
+    if (!transaction || transaction.category === newCategory) return
 
     const payee = transaction.description
     const matchingCount = transactions.filter((tx) =>
       tx.description.toLowerCase() === payee.toLowerCase() && tx.category !== newCategory,
     ).length
+
+    // Only one transaction from this payee: just change it, no pop-up.
+    if (matchingCount <= 1) {
+      void applyCategoryChange(transactionId, payee, newCategory, false)
+      return
+    }
 
     setCategoryChangeModal({
       transactionId,
@@ -766,68 +895,8 @@ export default function AnalyzerPage() {
 
   const handleConfirmCategoryChange = async (applyToAll: boolean) => {
     if (!categoryChangeModal) return
-
-    setApplyingCategoryChange(true)
     const { transactionId, payee, newCategory } = categoryChangeModal
-
-    try {
-      if (applyToAll) {
-        // Update all transactions with matching payee
-        const matchingIds = transactions
-          .filter((tx) => tx.description.toLowerCase() === payee.toLowerCase())
-          .map((tx) => tx.id)
-
-        if (isPersistenceReady && supabase && userId) {
-          // Update in Supabase
-          const { error: updateError } = await supabase
-            .from('transactions')
-            .update({ category_name: newCategory })
-            .in('id', matchingIds)
-            .eq('user_id', userId)
-
-          if (updateError) {
-            setError(updateError.message)
-            setApplyingCategoryChange(false)
-            return
-          }
-        }
-
-        // Update in local state
-        setTransactions((prev) =>
-          prev.map((tx) =>
-            matchingIds.includes(tx.id) ? { ...tx, category: newCategory } : tx,
-          ),
-        )
-        setMessage(`Updated ${matchingIds.length} transaction${matchingIds.length === 1 ? '' : 's'} for "${payee}"`)
-      } else {
-        // Update only this transaction
-        if (isPersistenceReady && supabase && userId) {
-          const { error: updateError } = await supabase
-            .from('transactions')
-            .update({ category_name: newCategory })
-            .eq('id', transactionId)
-            .eq('user_id', userId)
-
-          if (updateError) {
-            setError(updateError.message)
-            setApplyingCategoryChange(false)
-            return
-          }
-        }
-
-        // Update in local state
-        setTransactions((prev) =>
-          prev.map((tx) => (tx.id === transactionId ? { ...tx, category: newCategory } : tx)),
-        )
-        setMessage('Transaction category updated')
-      }
-    } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : 'Unknown error'
-      setError(errorMsg)
-    } finally {
-      setCategoryChangeModal(null)
-      setApplyingCategoryChange(false)
-    }
+    await applyCategoryChange(transactionId, payee, newCategory, applyToAll)
   }
 
   const handleCancelCategoryChange = () => {
@@ -1492,6 +1561,7 @@ export default function AnalyzerPage() {
               <strong>{categoryChangeModal.oldCategory}</strong> to{' '}
               <strong>{categoryChangeModal.newCategory}</strong>?
             </p>
+            <p className="muted">Either way, future uploads from this payee will be filed under {categoryChangeModal.newCategory}.</p>
             {categoryChangeModal.matchingCount > 1 && (
               <p className="muted">
                 There {categoryChangeModal.matchingCount === 1 ? 'is' : 'are'}{' '}
