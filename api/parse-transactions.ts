@@ -39,12 +39,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
               },
               {
                 type: 'text',
-                text: `Extract every transaction from this bank statement and return ONLY a valid JSON array. Each item must have:
+                text: `On the first line, write ACCOUNT: followed by the card issuer or bank that produced this statement (for example "ACCOUNT: American Express" or "ACCOUNT: Citibank").
+
+Then extract every transaction from this bank statement as a valid JSON array. Each item must have:
 - "date": string in YYYY-MM-DD format
 - "description": string (merchant/payee name)
 - "amount": number (negative for debits/withdrawals, positive for credits/deposits)
 
-Return ONLY the JSON array, no explanation. Example: [{"date":"2023-01-15","description":"WALMART","amount":-45.67}]`,
+After the ACCOUNT line, return ONLY the JSON array, no explanation. Example:
+ACCOUNT: Chase
+[{"date":"2023-01-15","description":"WALMART","amount":-45.67}]`,
               },
             ],
           },
@@ -73,8 +77,11 @@ Return ONLY the JSON array, no explanation. Example: [{"date":"2023-01-15","desc
       return res.status(200).json({ transactions: [], error: 'Claude did not return a transaction list for this PDF.' })
     }
 
-    console.log(`Parsed ${transactions.length} transactions`)
-    return res.status(200).json({ transactions })
+    const accountMatch = raw.match(/ACCOUNT:\s*([^\n\r\[]+)/i)
+    const account = accountMatch ? accountMatch[1].trim().slice(0, 80) : null
+
+    console.log(`Parsed ${transactions.length} transactions (account: ${account ?? 'unknown'})`)
+    return res.status(200).json({ transactions, account })
   } catch (err) {
     console.error('Handler error:', String(err))
     return res.status(500).json({ error: String(err) })

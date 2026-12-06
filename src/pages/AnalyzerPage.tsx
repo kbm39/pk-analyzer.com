@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { extractTransactionsFromFile, lastPdfProblem, suggestCategory } from '../lib/extractTransactions'
 import { isSupabaseConfigured, supabase } from '../lib/supabase'
+import { ACCOUNT_OPTIONS, UNASSIGNED, guessAccount } from '../lib/accounts'
 import {
   addToIndex,
   buildIndex,
@@ -23,6 +24,8 @@ type Transaction = {
   category: string
   /** The file the transaction was loaded from. */
   source?: string | null
+  /** Which account it belongs to: Amex, Citibank, Quicken ledger, ... */
+  account?: string | null
 }
 
 type PreparedStatement = {
@@ -72,6 +75,7 @@ type DbTransaction = {
   amount: number
   category_name: string
   source_file?: string | null
+  account?: string | null
 }
 
 // Friendlier label for the source column. Older saves without a file name
@@ -116,6 +120,12 @@ function formatAmount(value: number): string {
 
 function sortTransactionsDescending(items: Transaction[]): Transaction[] {
   return [...items].sort((a, b) => b.date.localeCompare(a.date))
+}
+
+function isMissingAccountColumn(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  const e = value as { code?: string; message?: string }
+  return e.code === '42703' || (typeof e.message === 'string' && /account/i.test(e.message) && /column/i.test(e.message))
 }
 
 function escCsv(s: string): string {
@@ -178,6 +188,9 @@ export default function AnalyzerPage() {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [duplicatePrompt, setDuplicatePrompt] = useState<DuplicatePrompt | null>(null)
   const [transactionReview, setTransactionReview] = useState<TransactionReview | null>(null)
+  // True once the database has the "account" column.
+  const [accountsSupported, setAccountsSupported] = useState(false)
+  const [oldestFirst, setOldestFirst] = useState(true)
   // Keys of marked duplicates the user chose to keep (everything else marked is deleted).
   const [keptDuplicates, setKeptDuplicates] = useState<Set<string>>(new Set())
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -277,23 +290,30 @@ export default function AnalyzerPage() {
       }
 
       // Load every saved transaction (1,000 per request), not just the newest 500.
-      const txRows: DbTransaction[] = []
-      let txReadError: unknown = null
-      for (let from = 0; ; from += 1000) {
-        const { data, error: pageError } = await supabase
-          .from('transactions')
-          .select('id, tx_date, description, amount, category_name, source_file')
-          .eq('user_id', user.id)
-          .order('tx_date', { ascending: false })
-          .order('id', { ascending: true })
-          .range(from, from + 999)
-        if (pageError) {
-          txReadError = pageError
-          break
+      const readAll = async (columns: string) => {
+        const rows: DbTransaction[] = []
+        for (let from = 0; ; from += 1000) {
+          const { data, error: pageError } = await supabase!
+            .from('transactions')
+            .select(columns)
+            .eq('user_id', user.id)
+            .order('tx_date', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, from + 999)
+          if (pageError) return { rows, error: pageError as unknown }
+          const page = (data as unknown as DbTransaction[] | null) ?? []
+          rows.push(...page)
+          if (page.length < 1000) break
         }
-        const page = (data as DbTransaction[] | null) ?? []
-        txRows.push(...page)
-        if (page.length < 1000) break
+        return { rows, error: null as unknown }
+      }
+
+      // Older databases have no "account" column yet; fall back without it.
+      let { rows: txRows, error: txReadError } = await readAll('id, tx_date, description, amount, category_name, source_file, account')
+      if (txReadError && isMissingAccountColumn(txReadError)) {
+        ;({ rows: txRows, error: txReadError } = await readAll('id, tx_date, description, amount, category_name, source_file'))
+      } else if (!txReadError) {
+        setAccountsSupported(true)
       }
 
       if (txReadError) {
@@ -309,6 +329,7 @@ export default function AnalyzerPage() {
         amount: Number(item.amount),
         category: item.category_name,
         source: item.source_file ?? null,
+        account: item.account ?? null,
       }))
 
       setTransactions(loadedTransactions)
@@ -337,9 +358,11 @@ export default function AnalyzerPage() {
   }, [])
 
   const displayedTransactions = useMemo(() => {
+    const byDate = (a: Transaction, b: Transaction) =>
+      oldestFirst ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)
     const term = transactionSearchTerm.trim().toLowerCase()
     if (!term) {
-      return transactions
+      return [...transactions].sort(byDate)
     }
 
     const score = (tx: Transaction): number => {
@@ -357,7 +380,7 @@ export default function AnalyzerPage() {
     }
 
     const withMatchState = transactions.map((tx) => {
-      const haystack = `${tx.description} ${tx.category} ${tx.date} ${tx.amount} ${tx.source ?? ''}`.toLowerCase()
+      const haystack = `${tx.description} ${tx.category} ${tx.date} ${tx.amount} ${tx.source ?? ''} ${tx.account ?? ''}`.toLowerCase()
       const isMatch = haystack.includes(term)
       return { tx, isMatch, rank: score(tx) }
     })
@@ -368,7 +391,7 @@ export default function AnalyzerPage() {
         .sort((a, b) => {
           const diff = b.rank - a.rank
           if (diff !== 0) return diff
-          return b.tx.date.localeCompare(a.tx.date)
+          return byDate(a.tx, b.tx)
         })
         .map((entry) => entry.tx)
     }
@@ -378,10 +401,10 @@ export default function AnalyzerPage() {
         if (a.isMatch !== b.isMatch) return a.isMatch ? -1 : 1
         const diff = b.rank - a.rank
         if (diff !== 0) return diff
-        return b.tx.date.localeCompare(a.tx.date)
+        return byDate(a.tx, b.tx)
       })
       .map((entry) => entry.tx)
-  }, [transactionSearchMode, transactionSearchTerm, transactions])
+  }, [oldestFirst, transactionSearchMode, transactionSearchTerm, transactions])
 
   const summarySource = useMemo(
     () => (transactionSearchMode === 'filter' ? displayedTransactions : transactions),
@@ -488,11 +511,13 @@ export default function AnalyzerPage() {
             unreadable.push(lastPdfProblem && file.name.toLowerCase().endsWith('.pdf') ? `${file.name} (${lastPdfProblem})` : file.name)
             continue
           }
+          const account = guessAccount(file.name, parsed, transactions)
           prepared.push({
             fileName: file.name,
             rows: parsed.map((tx, index) => ({
               ...tx,
               source: file.name,
+              account,
               id: `${tx.date}-${index}-${Math.random().toString(36).slice(2, 8)}`,
               // Priority: 1) your payee rules (including categories you changed by hand),
               // 2) category in the file, 3) heuristic suggestion
@@ -633,26 +658,29 @@ export default function AnalyzerPage() {
           amount: tx.amount,
           category_name: tx.category,
           source_file: statement.fileName,
+          ...(accountsSupported ? { account: tx.account ?? null } : {}),
         })),
       )
 
       const { data: insertedRows, error: insertError } = await supabase
         .from('transactions')
         .insert(payload)
-        .select('id, tx_date, description, amount, category_name, source_file')
+        .select(accountsSupported ? 'id, tx_date, description, amount, category_name, source_file, account' : 'id, tx_date, description, amount, category_name, source_file')
 
       if (insertError) {
         setError(insertError.message)
         return
       }
 
-      const persistedTransactions = ((insertedRows as DbTransaction[]) ?? []).map((item) => ({
+      const guessedBySource = new Map(toLoad.map((statement) => [statement.fileName, statement.rows[0]?.account ?? null]))
+      const persistedTransactions = ((insertedRows as unknown as DbTransaction[]) ?? []).map((item) => ({
         id: String(item.id),
         date: item.tx_date,
         description: item.description,
         amount: Number(item.amount),
         category: item.category_name,
         source: item.source_file ?? null,
+        account: item.account ?? guessedBySource.get(item.source_file ?? '') ?? null,
       }))
 
       setTransactions((prev) =>
@@ -1036,6 +1064,43 @@ export default function AnalyzerPage() {
     await applyCategoryChange(transactionId, payee, newCategory, applyToAll)
   }
 
+  // Sets the account for every transaction loaded from one file.
+  const handleAccountChange = async (source: string | null | undefined, account: string) => {
+    if (!source) return
+    let next = account
+    if (account === '__other__') {
+      const typed = window.prompt('Account name (for example "Chase checking"):')?.trim()
+      if (!typed) return
+      next = typed
+    }
+    const value = next === UNASSIGNED ? null : next
+    const count = transactions.filter((tx) => tx.source === source).length
+
+    if (isPersistenceReady && supabase && userId && accountsSupported) {
+      const { error: updateError } = await supabase
+        .from('transactions')
+        .update({ account: value })
+        .eq('user_id', userId)
+        .eq('source_file', source)
+      if (updateError) {
+        setError(updateError.message)
+        return
+      }
+    }
+
+    setTransactions((prev) => prev.map((tx) => (tx.source === source ? { ...tx, account: value } : tx)))
+    setMessage(
+      `Set ${count} transaction${count === 1 ? '' : 's'} from "${source}" to ${value ?? UNASSIGNED}.` +
+        (accountsSupported ? '' : ' (Not saved yet: the database needs its account column added.)'),
+    )
+  }
+
+  const accountChoices = useMemo(() => {
+    const seen = new Set<string>(ACCOUNT_OPTIONS)
+    for (const tx of transactions) if (tx.account) seen.add(tx.account)
+    return [...seen]
+  }, [transactions])
+
   const handleCancelCategoryChange = () => {
     setCategoryChangeModal(null)
   }
@@ -1050,15 +1115,15 @@ export default function AnalyzerPage() {
       grouped.set(tx.category, arr)
     }
 
-    const rows: string[] = ['Date,Description,Amount,Category,Source']
+    const rows: string[] = ['Date,Description,Amount,Category,Account,Source']
     for (const [cat, txs] of grouped) {
       if (txs.length === 0) continue
-      const sorted = [...txs].sort((a, b) => b.date.localeCompare(a.date))
+      const sorted = [...txs].sort((a, b) => a.date.localeCompare(b.date))
       for (const tx of sorted) {
-        rows.push(`${tx.date},${escCsv(tx.description)},${tx.amount.toFixed(2)},${escCsv(cat)},${escCsv(sourceLabel(tx.source))}`)
+        rows.push(`${tx.date},${escCsv(tx.description)},${tx.amount.toFixed(2)},${escCsv(cat)},${escCsv(tx.account ?? UNASSIGNED)},${escCsv(sourceLabel(tx.source))}`)
       }
       const subtotal = txs.reduce((s, t) => s + t.amount, 0)
-      rows.push(`SUBTOTAL – ${cat},,${subtotal.toFixed(2)},,`)
+      rows.push(`SUBTOTAL – ${cat},,${subtotal.toFixed(2)},,,`)
       rows.push('')
     }
 
@@ -1082,15 +1147,15 @@ export default function AnalyzerPage() {
   const handleExportCategory = (category: string) => {
     const txs = summarySource
       .filter((tx) => tx.category === category)
-      .sort((a, b) => b.date.localeCompare(a.date))
+      .sort((a, b) => a.date.localeCompare(b.date))
     if (txs.length === 0) return
 
-    const rows: string[] = ['Date,Description,Amount,Category,Source']
+    const rows: string[] = ['Date,Description,Amount,Category,Account,Source']
     for (const tx of txs) {
-      rows.push(`${tx.date},${escCsv(tx.description)},${tx.amount.toFixed(2)},${escCsv(category)},${escCsv(sourceLabel(tx.source))}`)
+      rows.push(`${tx.date},${escCsv(tx.description)},${tx.amount.toFixed(2)},${escCsv(category)},${escCsv(tx.account ?? UNASSIGNED)},${escCsv(sourceLabel(tx.source))}`)
     }
     const total = txs.reduce((s, t) => s + t.amount, 0)
-    rows.push(`TOTAL – ${category},,${total.toFixed(2)},,`)
+    rows.push(`TOTAL – ${category},,${total.toFixed(2)},,,`)
 
     const blob = new Blob([rows.join('\n')], { type: 'text/csv' })
     const url = URL.createObjectURL(blob)
@@ -1499,7 +1564,7 @@ export default function AnalyzerPage() {
         <div className="inline-form">
           <input
             type="text"
-            placeholder="Search transactions (payee, category, date, amount, source)"
+            placeholder="Search transactions (payee, category, date, amount, account, source)"
             value={transactionSearchTerm}
             onChange={(event) => setTransactionSearchTerm(event.target.value)}
           />
@@ -1561,10 +1626,20 @@ export default function AnalyzerPage() {
               <table>
                 <thead>
                   <tr>
-                    <th>Date</th>
+                    <th>
+                      <button
+                        type="button"
+                        className="sort-header"
+                        onClick={() => setOldestFirst((v) => !v)}
+                        title={oldestFirst ? 'Showing oldest first. Click for newest first.' : 'Showing newest first. Click for oldest first.'}
+                      >
+                        Date {oldestFirst ? '↑' : '↓'}
+                      </button>
+                    </th>
                     <th>Description</th>
                     <th>Amount</th>
                     <th>Category</th>
+                    <th>Account</th>
                     <th>Source</th>
                   </tr>
                 </thead>
@@ -1584,6 +1659,23 @@ export default function AnalyzerPage() {
                               {category}
                             </option>
                           ))}
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          className={`account-select${tx.account ? '' : ' unassigned'}`}
+                          value={tx.account ?? UNASSIGNED}
+                          onChange={(event) => void handleAccountChange(tx.source, event.target.value)}
+                          title="Changes the account for every transaction from this file"
+                          disabled={!tx.source}
+                        >
+                          <option value={UNASSIGNED}>{UNASSIGNED}</option>
+                          {accountChoices.map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                          <option value="__other__">Other…</option>
                         </select>
                       </td>
                       <td className="source-cell" title={sourceLabel(tx.source)}>

@@ -5,6 +5,8 @@ export type ParsedTransaction = {
   description: string
   amount: number
   category?: string
+  /** Card issuer or bank named on the statement, when the reader could tell. */
+  account?: string
 }
 
 // A full checkbook register can run to thousands of rows.
@@ -886,7 +888,7 @@ async function parseWithClaude(buffer: ArrayBuffer): Promise<ParsedTransaction[]
     return []
   }
 
-  const data = (await res.json().catch(() => ({}))) as { transactions?: unknown[]; error?: string }
+  const data = (await res.json().catch(() => ({}))) as { transactions?: unknown[]; error?: string; account?: string | null }
   if (!res.ok) {
     lastPdfProblem = `The statement reader returned an error: ${data.error ?? `HTTP ${res.status}`}.`
     return []
@@ -902,7 +904,12 @@ async function parseWithClaude(buffer: ArrayBuffer): Promise<ParsedTransaction[]
     const t = item as Record<string, unknown>
     const amount = typeof t.amount === 'number' ? t.amount : Number(String(t.amount ?? '').replace(/[$,\s]/g, ''))
     if (typeof t.date !== 'string' || !Number.isFinite(amount)) continue
-    cleaned.push({ date: t.date, description: String(t.description ?? '').trim() || 'Unknown', amount })
+    cleaned.push({
+      date: t.date,
+      description: String(t.description ?? '').trim() || 'Unknown',
+      amount,
+      ...(data.account ? { account: data.account } : {}),
+    })
   }
   if (cleaned.length === 0) {
     lastPdfProblem = `The statement reader found ${data.transactions.length} items but none had a usable date and amount.`

@@ -17,6 +17,7 @@ create table public.transactions (
   amount decimal(12, 2) not null,
   category_name text not null,
   source_file text,
+  account text,  -- Amex, Citibank, Quicken ledger, ...
   created_at timestamp with time zone default now()
 );
 
@@ -87,3 +88,6 @@ create index idx_categories_user_id on public.categories(user_id);
 create index idx_transactions_user_id on public.transactions(user_id);
 create index idx_transactions_date on public.transactions(tx_date desc);
 create index idx_payee_rules_user_id on public.payee_rules(user_id);
+
+-- For databases created before the account column existed:
+alter table public.transactions add column if not exists account text;
