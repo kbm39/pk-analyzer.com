@@ -570,3 +570,12 @@ button.danger-small:hover {
 .review-table tr.marked td:nth-child(3) {
   text-decoration: none;
 }
+
+.source-cell {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #64748b;
+  font-size: 0.85rem;
+}

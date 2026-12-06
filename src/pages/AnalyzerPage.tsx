@@ -21,6 +21,8 @@ type Transaction = {
   description: string
   amount: number
   category: string
+  /** The file the transaction was loaded from. */
+  source?: string | null
 }
 
 type PreparedStatement = {
@@ -69,6 +71,15 @@ type DbTransaction = {
   description: string
   amount: number
   category_name: string
+  source_file?: string | null
+}
+
+// Friendlier label for the source column. Older saves without a file name
+// were recorded as "manual-hard-save".
+function sourceLabel(source: string | null | undefined): string {
+  if (!source) return 'Unknown'
+  if (source === 'manual-hard-save') return 'Hard save (file not recorded)'
+  return source
 }
 
 type PayeeRule = {
@@ -265,12 +276,25 @@ export default function AnalyzerPage() {
         setCategories(loadedCategories)
       }
 
-      const { data: txRows, error: txReadError } = await supabase
-        .from('transactions')
-        .select('id, tx_date, description, amount, category_name')
-        .eq('user_id', user.id)
-        .order('tx_date', { ascending: false })
-        .limit(500)
+      // Load every saved transaction (1,000 per request), not just the newest 500.
+      const txRows: DbTransaction[] = []
+      let txReadError: unknown = null
+      for (let from = 0; ; from += 1000) {
+        const { data, error: pageError } = await supabase
+          .from('transactions')
+          .select('id, tx_date, description, amount, category_name, source_file')
+          .eq('user_id', user.id)
+          .order('tx_date', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, from + 999)
+        if (pageError) {
+          txReadError = pageError
+          break
+        }
+        const page = (data as DbTransaction[] | null) ?? []
+        txRows.push(...page)
+        if (page.length < 1000) break
+      }
 
       if (txReadError) {
         setError('Transactions table is not ready yet. Run the SQL in supabase/schema.sql to enable persistence.')
@@ -278,12 +302,13 @@ export default function AnalyzerPage() {
         return
       }
 
-      const loadedTransactions = ((txRows as DbTransaction[]) ?? []).map((item) => ({
-        id: item.id,
+      const loadedTransactions = txRows.map((item) => ({
+        id: String(item.id),
         date: item.tx_date,
         description: item.description,
-        amount: item.amount,
+        amount: Number(item.amount),
         category: item.category_name,
+        source: item.source_file ?? null,
       }))
 
       setTransactions(loadedTransactions)
@@ -332,7 +357,7 @@ export default function AnalyzerPage() {
     }
 
     const withMatchState = transactions.map((tx) => {
-      const haystack = `${tx.description} ${tx.category} ${tx.date} ${tx.amount}`.toLowerCase()
+      const haystack = `${tx.description} ${tx.category} ${tx.date} ${tx.amount} ${tx.source ?? ''}`.toLowerCase()
       const isMatch = haystack.includes(term)
       return { tx, isMatch, rank: score(tx) }
     })
@@ -467,6 +492,7 @@ export default function AnalyzerPage() {
             fileName: file.name,
             rows: parsed.map((tx, index) => ({
               ...tx,
+              source: file.name,
               id: `${tx.date}-${index}-${Math.random().toString(36).slice(2, 8)}`,
               // Priority: 1) your payee rules (including categories you changed by hand),
               // 2) category in the file, 3) heuristic suggestion
@@ -613,7 +639,7 @@ export default function AnalyzerPage() {
       const { data: insertedRows, error: insertError } = await supabase
         .from('transactions')
         .insert(payload)
-        .select('id, tx_date, description, amount, category_name')
+        .select('id, tx_date, description, amount, category_name, source_file')
 
       if (insertError) {
         setError(insertError.message)
@@ -626,6 +652,7 @@ export default function AnalyzerPage() {
         description: item.description,
         amount: Number(item.amount),
         category: item.category_name,
+        source: item.source_file ?? null,
       }))
 
       setTransactions((prev) =>
@@ -1023,15 +1050,15 @@ export default function AnalyzerPage() {
       grouped.set(tx.category, arr)
     }
 
-    const rows: string[] = ['Date,Description,Amount,Category']
+    const rows: string[] = ['Date,Description,Amount,Category,Source']
     for (const [cat, txs] of grouped) {
       if (txs.length === 0) continue
       const sorted = [...txs].sort((a, b) => b.date.localeCompare(a.date))
       for (const tx of sorted) {
-        rows.push(`${tx.date},${escCsv(tx.description)},${tx.amount.toFixed(2)},${escCsv(cat)}`)
+        rows.push(`${tx.date},${escCsv(tx.description)},${tx.amount.toFixed(2)},${escCsv(cat)},${escCsv(sourceLabel(tx.source))}`)
       }
       const subtotal = txs.reduce((s, t) => s + t.amount, 0)
-      rows.push(`SUBTOTAL – ${cat},,${subtotal.toFixed(2)},`)
+      rows.push(`SUBTOTAL – ${cat},,${subtotal.toFixed(2)},,`)
       rows.push('')
     }
 
@@ -1058,12 +1085,12 @@ export default function AnalyzerPage() {
       .sort((a, b) => b.date.localeCompare(a.date))
     if (txs.length === 0) return
 
-    const rows: string[] = ['Date,Description,Amount,Category']
+    const rows: string[] = ['Date,Description,Amount,Category,Source']
     for (const tx of txs) {
-      rows.push(`${tx.date},${escCsv(tx.description)},${tx.amount.toFixed(2)},${escCsv(category)}`)
+      rows.push(`${tx.date},${escCsv(tx.description)},${tx.amount.toFixed(2)},${escCsv(category)},${escCsv(sourceLabel(tx.source))}`)
     }
     const total = txs.reduce((s, t) => s + t.amount, 0)
-    rows.push(`TOTAL – ${category},,${total.toFixed(2)},`)
+    rows.push(`TOTAL – ${category},,${total.toFixed(2)},,`)
 
     const blob = new Blob([rows.join('\n')], { type: 'text/csv' })
     const url = URL.createObjectURL(blob)
@@ -1260,7 +1287,7 @@ export default function AnalyzerPage() {
           description: tx.description,
           amount: tx.amount,
           category_name: tx.category,
-          source_file: 'manual-hard-save',
+          source_file: tx.source ?? 'manual-hard-save',
         }))
         .filter((row) => !existing.has(signature(row)))
 
@@ -1472,7 +1499,7 @@ export default function AnalyzerPage() {
         <div className="inline-form">
           <input
             type="text"
-            placeholder="Search transactions (payee, category, date, amount)"
+            placeholder="Search transactions (payee, category, date, amount, source)"
             value={transactionSearchTerm}
             onChange={(event) => setTransactionSearchTerm(event.target.value)}
           />
@@ -1538,6 +1565,7 @@ export default function AnalyzerPage() {
                     <th>Description</th>
                     <th>Amount</th>
                     <th>Category</th>
+                    <th>Source</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1557,6 +1585,9 @@ export default function AnalyzerPage() {
                             </option>
                           ))}
                         </select>
+                      </td>
+                      <td className="source-cell" title={sourceLabel(tx.source)}>
+                        {sourceLabel(tx.source)}
                       </td>
                     </tr>
                   ))}
