@@ -87,3 +87,104 @@ export function checkStatement(rows: StatementRow[], index: TransactionIndex): S
 export function isDuplicate(check: StatementCheck): boolean {
   return check.total > 0 && check.ratio >= DUPLICATE_THRESHOLD
 }
+
+// ---------------------------------------------------------------------------
+// Transaction-level matching, for files that overlap only partly with what is
+// already loaded (for example a Quicken checkbook register that also contains
+// credit card charges already loaded from the card statements).
+//
+// Two transactions match when they have the same amount (same sign, to the
+// cent) and their dates are at most MATCH_WINDOW_DAYS apart: a register often
+// records the purchase date while a card statement shows the posting date.
+// Each saved transaction can match at most one new transaction. Among several
+// candidates, the closest date wins, then the most similar description.
+
+export const MATCH_WINDOW_DAYS = 3
+
+export type SavedTransaction = {
+  id: string
+  date: string
+  amount: number
+  description: string
+  source?: string | null
+}
+
+export type NewTransaction = {
+  date: string
+  amount: number
+  description: string
+}
+
+export type TransactionMatch = {
+  /** Index of the new transaction in the list passed in. */
+  newIndex: number
+  /** The already-loaded transaction it duplicates. */
+  saved: SavedTransaction
+  /** Days between the two dates (0 = same day). */
+  dayGap: number
+}
+
+function dayNumber(date: string): number | null {
+  const m = date.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!m) return null
+  return Math.round(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86_400_000)
+}
+
+function words(text: string): Set<string> {
+  return new Set(
+    text
+      .toLowerCase()
+      .replace(/[^a-z\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 3),
+  )
+}
+
+function similarity(a: string, b: string): number {
+  const wa = words(a)
+  const wb = words(b)
+  let shared = 0
+  for (const w of wa) if (wb.has(w)) shared += 1
+  return shared
+}
+
+export function findDuplicateTransactions(
+  incoming: NewTransaction[],
+  saved: SavedTransaction[],
+  windowDays = MATCH_WINDOW_DAYS,
+): TransactionMatch[] {
+  const byAmount = new Map<string, Array<SavedTransaction & { day: number }>>()
+  for (const item of saved) {
+    const day = dayNumber(item.date)
+    if (day === null) continue
+    const key = Number(item.amount).toFixed(2)
+    const bucket = byAmount.get(key)
+    if (bucket) bucket.push({ ...item, day })
+    else byAmount.set(key, [{ ...item, day }])
+  }
+
+  // Every possible pairing, best first, then claim greedily one-to-one.
+  const candidates: Array<{ newIndex: number; saved: SavedTransaction & { day: number }; gap: number; sim: number }> = []
+  incoming.forEach((tx, newIndex) => {
+    const day = dayNumber(tx.date)
+    if (day === null) return
+    for (const item of byAmount.get(Number(tx.amount).toFixed(2)) ?? []) {
+      const gap = Math.abs(item.day - day)
+      if (gap <= windowDays) candidates.push({ newIndex, saved: item, gap, sim: similarity(tx.description, item.description) })
+    }
+  })
+  candidates.sort((a, b) => a.gap - b.gap || b.sim - a.sim)
+
+  const usedNew = new Set<number>()
+  const usedSaved = new Set<string>()
+  const matches: TransactionMatch[] = []
+  for (const c of candidates) {
+    if (usedNew.has(c.newIndex) || usedSaved.has(c.saved.id)) continue
+    usedNew.add(c.newIndex)
+    usedSaved.add(c.saved.id)
+    const { day: _day, ...savedItem } = c.saved
+    void _day
+    matches.push({ newIndex: c.newIndex, saved: savedItem, dayGap: c.gap })
+  }
+  return matches.sort((a, b) => a.newIndex - b.newIndex)
+}

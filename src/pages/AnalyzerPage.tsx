@@ -6,8 +6,11 @@ import {
   addToIndex,
   buildIndex,
   checkStatement,
+  findDuplicateTransactions,
   isDuplicate,
+  MATCH_WINDOW_DAYS,
   type IndexedTransaction,
+  type SavedTransaction,
   type StatementCheck,
   type TransactionIndex,
 } from '../lib/duplicateStatements'
@@ -34,6 +37,24 @@ type DuplicatePrompt = {
   fresh: PreparedStatement[]
   duplicates: DuplicateStatement[]
   notes: string[]
+  saved: SavedTransaction[]
+}
+
+// One incoming transaction that looks like a copy of one already loaded.
+type MarkedDuplicate = {
+  key: string
+  fileName: string
+  rowIndex: number
+  incoming: Transaction
+  existing: SavedTransaction
+  dayGap: number
+}
+
+type TransactionReview = {
+  fresh: PreparedStatement[]
+  reloads: DuplicateStatement[]
+  notes: string[]
+  marked: MarkedDuplicate[]
 }
 
 type DbCategory = {
@@ -145,6 +166,9 @@ function mergeCategories(current: string[], incoming: string[]): string[] {
 export default function AnalyzerPage() {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [duplicatePrompt, setDuplicatePrompt] = useState<DuplicatePrompt | null>(null)
+  const [transactionReview, setTransactionReview] = useState<TransactionReview | null>(null)
+  // Keys of marked duplicates the user chose to keep (everything else marked is deleted).
+  const [keptDuplicates, setKeptDuplicates] = useState<Set<string>>(new Set())
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [categories, setCategories] = useState<string[]>(BASE_CATEGORIES)
@@ -365,14 +389,14 @@ export default function AnalyzerPage() {
 
   // Reads every transaction already saved for this user (not just the 500 shown
   // on screen) so a re-uploaded statement is caught even if it is old.
-  const loadDuplicateIndex = async (): Promise<TransactionIndex | null> => {
+  const loadDuplicateIndex = async (): Promise<{ index: TransactionIndex; saved: SavedTransaction[] } | null> => {
     if (isPersistenceReady && supabase && userId) {
-      const saved: IndexedTransaction[] = []
+      const saved: SavedTransaction[] = []
       const pageSize = 1000
       for (let from = 0; ; from += pageSize) {
         const { data, error: readError } = await supabase
           .from('transactions')
-          .select('id, tx_date, amount, source_file')
+          .select('id, tx_date, amount, description, source_file')
           .eq('user_id', userId)
           .order('id', { ascending: true })
           .range(from, from + pageSize - 1)
@@ -382,16 +406,23 @@ export default function AnalyzerPage() {
           return null
         }
 
-        const rows = (data as Array<{ id: string | number; tx_date: string; amount: number | string; source_file: string | null }> | null) ?? []
+        const rows = (data as Array<{ id: string | number; tx_date: string; amount: number | string; description: string; source_file: string | null }> | null) ?? []
         for (const row of rows) {
-          saved.push({ id: String(row.id), date: row.tx_date, amount: Number(row.amount), source: row.source_file })
+          saved.push({
+            id: String(row.id),
+            date: row.tx_date,
+            amount: Number(row.amount),
+            description: row.description,
+            source: row.source_file,
+          })
         }
         if (rows.length < pageSize) break
       }
-      return buildIndex(saved)
+      return { index: buildIndex(saved as IndexedTransaction[]), saved }
     }
 
-    return buildIndex(transactions.map((tx) => ({ id: tx.id, date: tx.date, amount: tx.amount })))
+    const saved = transactions.map((tx) => ({ id: tx.id, date: tx.date, amount: tx.amount, description: tx.description }))
+    return { index: buildIndex(saved), saved }
   }
 
   const handleExtract = async () => {
@@ -459,8 +490,9 @@ export default function AnalyzerPage() {
 
       // 2. Compare each statement with what is already saved, and with the
       //    other files in this same upload.
-      const savedIndex = await loadDuplicateIndex()
-      if (!savedIndex) return
+      const loaded = await loadDuplicateIndex()
+      if (!loaded) return
+      const savedIndex = loaded.index
 
       const batchIndex = buildIndex([])
       const fresh: PreparedStatement[] = []
@@ -496,11 +528,11 @@ export default function AnalyzerPage() {
 
       // 3. Ask before touching anything that is already loaded.
       if (alreadyLoaded.length > 0) {
-        setDuplicatePrompt({ fresh, duplicates: alreadyLoaded, notes })
+        setDuplicatePrompt({ fresh, duplicates: alreadyLoaded, notes, saved: loaded.saved })
         return
       }
 
-      await saveStatements(fresh, [], notes)
+      reviewTransactionDuplicates(fresh, [], notes, loaded.saved)
     } catch (extractError) {
       console.error(extractError)
       setError('Could not process these files. Supported formats: CSV, TSV, Excel (.xlsx), and text-layer PDFs.')
@@ -625,6 +657,84 @@ export default function AnalyzerPage() {
     if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
+  // Looks for individual transactions in the new files that are already loaded
+  // (for example card charges that also appear in a Quicken register). If any
+  // are found they are marked for deletion and shown for review before saving.
+  const reviewTransactionDuplicates = (
+    fresh: PreparedStatement[],
+    reloads: DuplicateStatement[],
+    notes: string[],
+    saved: SavedTransaction[],
+  ) => {
+    const pool: SavedTransaction[] = [...saved]
+    const marked: MarkedDuplicate[] = []
+
+    for (const statement of fresh) {
+      const matches = findDuplicateTransactions(statement.rows, pool)
+      const matchedIndexes = new Set(matches.map((m) => m.newIndex))
+      for (const match of matches) {
+        marked.push({
+          key: `${statement.fileName}#${match.newIndex}`,
+          fileName: statement.fileName,
+          rowIndex: match.newIndex,
+          incoming: statement.rows[match.newIndex],
+          existing: match.saved,
+          dayGap: match.dayGap,
+        })
+      }
+      // Later files in the same upload are also checked against this one.
+      statement.rows.forEach((row, index) => {
+        if (!matchedIndexes.has(index)) {
+          pool.push({ id: `${statement.fileName}#${index}`, date: row.date, amount: row.amount, description: row.description, source: statement.fileName })
+        }
+      })
+    }
+
+    if (marked.length === 0) {
+      void saveStatements(fresh, reloads, notes)
+      return
+    }
+
+    setKeptDuplicates(new Set())
+    setTransactionReview({ fresh, reloads, notes, marked })
+  }
+
+  const handleConfirmTransactionReview = async () => {
+    if (!transactionReview) return
+    const { fresh, reloads, notes, marked } = transactionReview
+    const toDelete = marked.filter((item) => !keptDuplicates.has(item.key))
+    const dropByFile = new Map<string, Set<number>>()
+    for (const item of toDelete) {
+      const set = dropByFile.get(item.fileName) ?? new Set<number>()
+      set.add(item.rowIndex)
+      dropByFile.set(item.fileName, set)
+    }
+    const trimmed = fresh.map((statement) => ({
+      ...statement,
+      rows: statement.rows.filter((_, index) => !dropByFile.get(statement.fileName)?.has(index)),
+    }))
+
+    setTransactionReview(null)
+    setIsExtracting(true)
+    try {
+      const deletedNote = toDelete.length > 0
+        ? `Deleted ${toDelete.length} duplicate transaction${toDelete.length === 1 ? '' : 's'} already loaded from another source.`
+        : ''
+      await saveStatements(trimmed.filter((statement) => statement.rows.length > 0), reloads, deletedNote ? [deletedNote, ...notes] : notes)
+    } finally {
+      setIsExtracting(false)
+    }
+  }
+
+  const toggleKeepDuplicate = (key: string) => {
+    setKeptDuplicates((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
   const handleDuplicateDecision = async (reload: boolean) => {
     if (!duplicatePrompt) return
     const { fresh, duplicates, notes } = duplicatePrompt
@@ -632,12 +742,12 @@ export default function AnalyzerPage() {
     setIsExtracting(true)
     try {
       if (reload) {
-        await saveStatements(fresh, duplicates, notes)
+        reviewTransactionDuplicates(fresh, duplicates, notes, duplicatePrompt.saved)
       } else {
         const skipped = `Skipped ${duplicates.length} statement${duplicates.length === 1 ? '' : 's'} already loaded: ${duplicates
           .map((item) => item.statement.fileName)
           .join(', ')}.`
-        await saveStatements(fresh, [], [skipped, ...notes])
+        reviewTransactionDuplicates(fresh, [], [skipped, ...notes], duplicatePrompt.saved)
       }
     } finally {
       setIsExtracting(false)
@@ -1220,7 +1330,7 @@ export default function AnalyzerPage() {
 
       <section className="card">
         <h2>Statement Upload</h2>
-        <p className="muted">Upload one or more CSV, TSV, Excel (.xlsx), or PDF statements to extract transactions automatically. Statements that were already loaded are flagged before anything is saved.</p>
+        <p className="muted">Upload one or more CSV, TSV, Excel (.xlsx), PDF, or Quicken (.qif) files to extract transactions automatically. Statements and individual transactions that were already loaded are flagged before anything is saved.</p>
         {isLoadingSavedData ? <p className="muted">Loading your saved data...</p> : null}
         {!isLoadingSavedData && isPersistenceReady ? (
           <p className="muted">Persistence is active. Extracted transactions are saved to Supabase.</p>
@@ -1234,7 +1344,7 @@ export default function AnalyzerPage() {
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".csv,.tsv,.txt,.xlsx,.pdf,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf"
+            accept=".csv,.tsv,.txt,.xlsx,.pdf,.qif,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf"
             onChange={(event) => setSelectedFiles(Array.from(event.target.files ?? []))}
           />
           <button type="button" onClick={handleExtract} disabled={isExtracting}>
@@ -1546,6 +1656,85 @@ export default function AnalyzerPage() {
               </button>
               <button type="button" className="primary" onClick={() => void handleDuplicateDecision(false)}>
                 {duplicatePrompt.fresh.length > 0 ? 'No, load only new statements' : 'No, skip'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {transactionReview && (
+        <div className="modal-overlay">
+          <div className="modal-content modal-review" onClick={(e) => e.stopPropagation()}>
+            <h3>
+              {transactionReview.marked.length} duplicate transaction{transactionReview.marked.length === 1 ? '' : 's'} marked for deletion
+            </h3>
+            <p>
+              These transactions in the new file match ones already loaded (same amount, dates no more than{' '}
+              {MATCH_WINDOW_DAYS} days apart). Marked ones will not be added. Untick any that are not really duplicates.
+            </p>
+            <div className="review-tools">
+              <button type="button" className="secondary small-button" onClick={() => setKeptDuplicates(new Set())}>
+                Mark all
+              </button>
+              <button
+                type="button"
+                className="secondary small-button"
+                onClick={() => setKeptDuplicates(new Set(transactionReview.marked.map((item) => item.key)))}
+              >
+                Unmark all
+              </button>
+              <span className="muted">
+                {transactionReview.marked.length - keptDuplicates.size} of {transactionReview.marked.length} marked for deletion
+              </span>
+            </div>
+            <div className="review-table-wrap">
+              <table className="review-table">
+                <thead>
+                  <tr>
+                    <th>Delete</th>
+                    <th>New ({transactionReview.fresh.length === 1 ? transactionReview.fresh[0].fileName : 'uploaded file'})</th>
+                    <th>Already loaded</th>
+                    <th className="num">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {transactionReview.marked.map((item) => {
+                    const marked = !keptDuplicates.has(item.key)
+                    return (
+                      <tr key={item.key} className={marked ? 'marked' : ''}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            checked={marked}
+                            onChange={() => toggleKeepDuplicate(item.key)}
+                            aria-label={`Delete ${item.incoming.description} on ${item.incoming.date}`}
+                          />
+                        </td>
+                        <td>
+                          <div>{item.incoming.description}</div>
+                          <div className="muted">{item.incoming.date}{transactionReview.fresh.length > 1 ? ` · ${item.fileName}` : ''}</div>
+                        </td>
+                        <td>
+                          <div>{item.existing.description}</div>
+                          <div className="muted">
+                            {item.existing.date}
+                            {item.dayGap > 0 ? ` (${item.dayGap} day${item.dayGap === 1 ? '' : 's'} apart)` : ''}
+                            {item.existing.source ? ` · ${item.existing.source}` : ''}
+                          </div>
+                        </td>
+                        <td className={`num ${item.incoming.amount < 0 ? 'negative' : 'positive'}`}>{formatAmount(item.incoming.amount)}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="modal-buttons">
+              <button type="button" className="secondary" onClick={() => setTransactionReview(null)}>
+                Cancel upload
+              </button>
+              <button type="button" className="primary" onClick={() => void handleConfirmTransactionReview()}>
+                Delete {transactionReview.marked.length - keptDuplicates.size} marked and load the rest
               </button>
             </div>
           </div>

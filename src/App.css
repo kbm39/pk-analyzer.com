@@ -508,3 +508,65 @@ button.danger-small:hover {
   font-size: 0.85rem;
   color: #64748b;
 }
+
+.modal-content.modal-review {
+  max-width: 900px;
+  width: calc(100vw - 2rem);
+  max-height: calc(100vh - 2rem);
+  display: flex;
+  flex-direction: column;
+}
+
+.review-tools {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.5rem 0 0.75rem;
+  flex-wrap: wrap;
+}
+
+.review-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  min-height: 120px;
+}
+
+.review-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.review-table th,
+.review-table td {
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.review-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+}
+
+.review-table .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.review-table .muted {
+  color: #64748b;
+  font-size: 0.78rem;
+}
+
+.review-table tr.marked td:not(:first-child) {
+  text-decoration: line-through;
+  text-decoration-color: rgba(180, 35, 24, 0.5);
+}
+
+.review-table tr.marked td:nth-child(3) {
+  text-decoration: none;
+}

@@ -7,7 +7,8 @@ export type ParsedTransaction = {
   category?: string
 }
 
-const MAX_TRANSACTIONS = 1000
+// A full checkbook register can run to thousands of rows.
+const MAX_TRANSACTIONS = 20000
 
 const amountPattern = /\(?-?\$?\s*[\d,]+(?:\.\d{1,2})?\)?(?:\s*(?:cr|dr))?|\$?\s*[\d,]+(?:\.\d{1,2})?-(?=\s|$)/i
 const datePattern = /(\d{1,2}\s*[\/\-.]\s*\d{1,2}(?:\s*[\/\-.]\s*\d{2,4})?|\d{4}\s*[\/\-.]\s*\d{1,2}\s*[\/\-.]\s*\d{1,2}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2}(?:,\s*\d{2,4})?)/i
@@ -132,8 +133,21 @@ function parseCsv(text: string): ParsedTransaction[] {
     return []
   }
 
-  const delimiter = detectDelimiter(lines[0])
-  const headers = splitCsvRow(lines[0].toLowerCase(), delimiter)
+  // Quicken and many banks put a few title lines above the column headers.
+  // Use the first of the top 25 lines that names a date column and an amount column.
+  let headerRow = 0
+  for (let i = 0; i < Math.min(lines.length, 25); i += 1) {
+    const candidate = splitCsvRow(lines[i].toLowerCase(), detectDelimiter(lines[i]))
+    const hasDate = getColumnIndex(candidate, ['date', 'posted']) >= 0
+    const hasMoney = getColumnIndex(candidate, ['amount', 'value', 'debit', 'withdrawal', 'credit', 'deposit', 'payment']) >= 0
+    if (hasDate && hasMoney) {
+      headerRow = i
+      break
+    }
+  }
+
+  const delimiter = detectDelimiter(lines[headerRow])
+  const headers = splitCsvRow(lines[headerRow].toLowerCase(), delimiter)
 
   const dateIndex = getColumnIndex(headers, ['date', 'posted'])
   const descriptionIndex = getColumnIndex(headers, ['description', 'merchant', 'details', 'payee', 'name'])
@@ -146,10 +160,15 @@ function parseCsv(text: string): ParsedTransaction[] {
 
   const records: ParsedTransaction[] = []
 
-  for (let i = 1; i < lines.length && records.length < MAX_TRANSACTIONS; i += 1) {
+  for (let i = headerRow + 1; i < lines.length && records.length < MAX_TRANSACTIONS; i += 1) {
     const fields = splitCsvRow(lines[i], delimiter)
 
-    const date = normalizeDate(fields[dateIndex] ?? '')
+    // Rows without a real date are totals, split lines or blank filler: skip them
+    // (an empty date would otherwise become today's date).
+    const rawDate = (fields[dateIndex] ?? '').trim()
+    if (dateIndex < 0 || !rawDate) continue
+    const date = normalizeDate(rawDate)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue
     const description = (fields[descriptionIndex] ?? '').replace(/\s+/g, ' ').trim()
 
     let amount: number | null = null
@@ -170,6 +189,64 @@ function parseCsv(text: string): ParsedTransaction[] {
     records.push({ date, description, amount, ...(rawCategory ? { category: rawCategory } : {}) })
   }
 
+  return records
+}
+
+// Quicken Interchange Format (.qif): one field per line, each record ends with "^".
+//   D = date, T/U = amount, P = payee, M = memo, L = category ([Account] = transfer)
+function qifDate(raw: string): string {
+  // Quicken writes dates like 12/5'26, 12/ 5/26, 12/05/2026 or 2026-12-05.
+  const value = raw.trim().replace(/\s+/g, '')
+  const m = value.match(/^(\d{1,2})[\/-](\d{1,2})['\/-](\d{2,4})$/)
+  if (m) {
+    const year = m[3].length === 2 ? `20${m[3]}` : m[3]
+    return `${year}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`
+  }
+  return normalizeDate(value)
+}
+
+function parseQif(text: string): ParsedTransaction[] {
+  const records: ParsedTransaction[] = []
+  // Only read register sections; skip category lists, memorized payees, investments.
+  const registerTypes = /^!type:(bank|ccard|cash|oth a|oth l)\s*$/i
+  let inRegister = false
+  let current: { date?: string; amount?: number; payee?: string; memo?: string; category?: string } = {}
+
+  const flush = () => {
+    if (current.date && current.amount !== undefined && records.length < MAX_TRANSACTIONS) {
+      const description = (current.payee || current.memo || 'Unknown').replace(/\s+/g, ' ').trim()
+      let category = current.category?.trim()
+      if (category && /^\[.*\]$/.test(category)) category = 'Transfer'
+      if (category) category = category.split(':')[0].trim()
+      if (/^\d{4}-\d{2}-\d{2}$/.test(current.date)) {
+        records.push({ date: current.date, description, amount: current.amount, ...(category ? { category } : {}) })
+      }
+    }
+    current = {}
+  }
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trimEnd()
+    if (!line) continue
+    if (line.startsWith('!')) {
+      flush()
+      if (/^!type:/i.test(line)) inRegister = registerTypes.test(line)
+      continue
+    }
+    if (!inRegister) continue
+
+    const code = line[0]
+    const value = line.slice(1).trim()
+    if (code === '^') flush()
+    else if (code === 'D') current.date = qifDate(value)
+    else if (code === 'T' || (code === 'U' && current.amount === undefined)) {
+      const n = toNumber(value)
+      if (n !== null) current.amount = n
+    } else if (code === 'P') current.payee = value
+    else if (code === 'M') current.memo = value
+    else if (code === 'L') current.category = value
+  }
+  flush()
   return records
 }
 
@@ -837,6 +914,13 @@ export async function extractTransactionsFromFile(file: File): Promise<ParsedTra
   lastPdfProblem = ''
   const lowerName = file.name.toLowerCase()
   debugLog(`Processing file: ${file.name} (${file.size} bytes)`)
+
+  if (lowerName.endsWith('.qif')) {
+    debugLog('File type: QIF (Quicken)')
+    const result = parseQif(await file.text())
+    debugLog(`QIF parsing resulted in ${result.length} transactions`)
+    return result
+  }
 
   if (lowerName.endsWith('.xlsx')) {
     debugLog('File type: XLSX')
