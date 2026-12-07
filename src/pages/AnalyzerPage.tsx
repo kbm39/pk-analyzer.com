@@ -211,6 +211,9 @@ export default function AnalyzerPage() {
   const [transactionSearchTerm, setTransactionSearchTerm] = useState('')
   const [transactionSearchMode, setTransactionSearchMode] = useState<'pin' | 'filter'>('pin')
   const [selectedExportCategories, setSelectedExportCategories] = useState<string[]>([])
+  const [exportPanelOpen, setExportPanelOpen] = useState(false)
+  const [exportFrom, setExportFrom] = useState('')
+  const [exportTo, setExportTo] = useState('')
   const [isSavingPayeeRule, setIsSavingPayeeRule] = useState(false)
   const [userId, setUserId] = useState<string | null>(null)
   const [isPersistenceReady, setIsPersistenceReady] = useState(false)
@@ -1137,10 +1140,68 @@ export default function AnalyzerPage() {
     setCategoryChangeModal(null)
   }
 
+  const inExportRange = (tx: Transaction) =>
+    (!exportFrom || tx.date >= exportFrom) && (!exportTo || tx.date <= exportTo)
+
+  // Counts and totals per category inside the chosen date range, for the export panel.
+  const exportCategoryStats = useMemo(() => {
+    const stats = new Map<string, { count: number; total: number }>()
+    for (const tx of summarySource) {
+      if ((exportFrom && tx.date < exportFrom) || (exportTo && tx.date > exportTo)) continue
+      const s = stats.get(tx.category) ?? { count: 0, total: 0 }
+      s.count += 1
+      s.total += tx.amount
+      stats.set(tx.category, s)
+    }
+    return stats
+  }, [summarySource, exportFrom, exportTo])
+
+  const exportPreview = useMemo(() => {
+    let count = 0
+    let total = 0
+    for (const category of selectedExportCategories) {
+      const s = exportCategoryStats.get(category)
+      if (s) {
+        count += s.count
+        total += s.total
+      }
+    }
+    return { count, total }
+  }, [exportCategoryStats, selectedExportCategories])
+
+  const setExportPreset = (preset: 'all' | 'this-year' | 'last-year' | 'this-month' | 'last-month') => {
+    const now = new Date()
+    const y = now.getFullYear()
+    const m = now.getMonth()
+    const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    if (preset === 'all') {
+      setExportFrom('')
+      setExportTo('')
+    } else if (preset === 'this-year') {
+      setExportFrom(`${y}-01-01`)
+      setExportTo(`${y}-12-31`)
+    } else if (preset === 'last-year') {
+      setExportFrom(`${y - 1}-01-01`)
+      setExportTo(`${y - 1}-12-31`)
+    } else if (preset === 'this-month') {
+      setExportFrom(iso(new Date(y, m, 1)))
+      setExportTo(iso(new Date(y, m + 1, 0)))
+    } else {
+      setExportFrom(iso(new Date(y, m - 1, 1)))
+      setExportTo(iso(new Date(y, m, 0)))
+    }
+  }
+
+  const exportRangeLabel = () => {
+    if (!exportFrom && !exportTo) return 'all-dates'
+    return `${exportFrom || 'start'}-to-${exportTo || 'end'}`
+  }
+
   const buildGroupedExportRows = (categoriesToExport: string[]) => {
     const grouped = new Map<string, Transaction[]>()
     for (const category of categoriesToExport) grouped.set(category, [])
     for (const tx of summarySource) {
+      if (!inExportRange(tx)) continue
       if (!grouped.has(tx.category)) continue
       const arr = grouped.get(tx.category) ?? []
       arr.push(tx)
@@ -1160,20 +1221,6 @@ export default function AnalyzerPage() {
     }
 
     return rows
-  }
-
-  const handleExportAll = () => {
-    if (summarySource.length === 0) return
-
-    const rows = buildGroupedExportRows(exportableCategories)
-
-    const blob = new Blob([rows.join('\n')], { type: 'text/csv' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'transactions-all.csv'
-    a.click()
-    URL.revokeObjectURL(url)
   }
 
   const handleExportCategory = (category: string) => {
@@ -1205,15 +1252,21 @@ export default function AnalyzerPage() {
   }
 
   const handleExportSelectedCategories = () => {
-    if (selectedExportCategories.length === 0) return
+    if (selectedExportCategories.length === 0 || exportPreview.count === 0) return
 
     const rows = buildGroupedExportRows(selectedExportCategories)
+    const grandTotal = exportPreview.total
+    rows.push(`GRAND TOTAL,,${grandTotal.toFixed(2)},,,`)
 
     const blob = new Blob([rows.join('\n')], { type: 'text/csv' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `transactions-${slugifyFilePart(selectedExportCategories.join('-'))}.csv`
+    const categoryPart =
+      selectedExportCategories.length === exportableCategories.length
+        ? 'all-categories'
+        : slugifyFilePart(selectedExportCategories.join('-')).slice(0, 60)
+    a.download = `transactions-${categoryPart}-${exportRangeLabel()}.csv`
     a.click()
     URL.revokeObjectURL(url)
   }
@@ -1614,18 +1667,13 @@ export default function AnalyzerPage() {
           <button
             type="button"
             className="secondary"
-            onClick={handleExportAll}
+            onClick={() => {
+              if (selectedExportCategories.length === 0) setSelectedExportCategories(exportableCategories)
+              setExportPanelOpen(true)
+            }}
             disabled={summarySource.length === 0}
           >
-            Export All
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            onClick={handleExportSelectedCategories}
-            disabled={selectedExportCategories.length === 0}
-          >
-            Export Selected
+            Export…
           </button>
           <button
             type="button"
@@ -1743,7 +1791,7 @@ export default function AnalyzerPage() {
               <div className="category-summary-header">
                 <div>
                   <h3>Category Totals</h3>
-                  <p className="muted category-summary-note">Select one or more categories, then use Export Selected.</p>
+                  <p className="muted category-summary-note">Tick categories here or in Export… (above the list) to choose what goes into an export.</p>
                 </div>
                 <div className="category-summary-tools">
                   <button
@@ -1792,6 +1840,78 @@ export default function AnalyzerPage() {
           </>
         ) : null}
       </section>
+
+      {exportPanelOpen && (
+        <div className="modal-overlay" onClick={() => setExportPanelOpen(false)}>
+          <div className="modal-content modal-wide export-panel" onClick={(e) => e.stopPropagation()}>
+            <h3>Export transactions</h3>
+
+            <h4>Date range</h4>
+            <div className="export-dates">
+              <label>
+                From
+                <input type="date" value={exportFrom} max={exportTo || undefined} onChange={(e) => setExportFrom(e.target.value)} />
+              </label>
+              <label>
+                To
+                <input type="date" value={exportTo} min={exportFrom || undefined} onChange={(e) => setExportTo(e.target.value)} />
+              </label>
+            </div>
+            <div className="export-presets">
+              <button type="button" className="secondary small-button" onClick={() => setExportPreset('all')}>All dates</button>
+              <button type="button" className="secondary small-button" onClick={() => setExportPreset('this-year')}>This year</button>
+              <button type="button" className="secondary small-button" onClick={() => setExportPreset('last-year')}>Last year</button>
+              <button type="button" className="secondary small-button" onClick={() => setExportPreset('this-month')}>This month</button>
+              <button type="button" className="secondary small-button" onClick={() => setExportPreset('last-month')}>Last month</button>
+            </div>
+
+            <div className="export-cat-header">
+              <h4>Categories</h4>
+              <div>
+                <button type="button" className="secondary small-button" onClick={() => setSelectedExportCategories(exportableCategories)}>Select all</button>
+                <button type="button" className="secondary small-button" onClick={() => setSelectedExportCategories([])}>Clear</button>
+              </div>
+            </div>
+            <div className="export-cat-list">
+              {exportableCategories.map((category) => {
+                const stats = exportCategoryStats.get(category)
+                return (
+                  <label key={category} className={`export-cat${stats ? '' : ' empty'}`}>
+                    <input
+                      type="checkbox"
+                      checked={selectedExportCategories.includes(category)}
+                      onChange={() => handleToggleExportCategory(category)}
+                    />
+                    <span className="export-cat-name">{category}</span>
+                    <span className="export-cat-stats">
+                      {stats ? `${stats.count} · ${formatAmount(stats.total)}` : 'none in range'}
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+
+            <p className="export-summary">
+              {exportPreview.count} transaction{exportPreview.count === 1 ? '' : 's'} · total {formatAmount(exportPreview.total)}
+              {exportFrom || exportTo ? ` · ${exportFrom || 'start'} to ${exportTo || 'latest'}` : ' · all dates'}
+            </p>
+
+            <div className="modal-buttons">
+              <button type="button" className="secondary" onClick={() => setExportPanelOpen(false)}>
+                Close
+              </button>
+              <button
+                type="button"
+                className="primary"
+                onClick={handleExportSelectedCategories}
+                disabled={exportPreview.count === 0}
+              >
+                Download CSV
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {duplicatePrompt && (
         <div className="modal-overlay" onClick={() => setDuplicatePrompt(null)}>

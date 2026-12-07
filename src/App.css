@@ -611,3 +611,77 @@ button.danger-small:hover {
   font-size: 0.82rem;
   color: #475569;
 }
+
+.export-panel h4 {
+  margin: 0.9rem 0 0.4rem;
+  font-size: 0.9rem;
+}
+
+.export-dates {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.export-dates label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+}
+
+.export-presets {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+
+.export-cat-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.export-cat-header div {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.export-cat-list {
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.25rem 0;
+}
+
+.export-cat {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.35rem 0.75rem;
+  cursor: pointer;
+}
+
+.export-cat:hover {
+  background: var(--bg);
+}
+
+.export-cat.empty .export-cat-name,
+.export-cat.empty .export-cat-stats {
+  color: #94a3b8;
+}
+
+.export-cat-stats {
+  font-size: 0.82rem;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.export-summary {
+  margin: 0.9rem 0 0;
+  font-weight: 600;
+}
