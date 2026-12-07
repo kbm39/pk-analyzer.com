@@ -593,3 +593,21 @@ button.danger-small:hover {
 .account-select.unassigned {
   color: #b42318;
 }
+
+.month-row td {
+  background: #e8eef5;
+  border-top: 2px solid #1f4e78;
+  padding: 0.55rem 0.75rem;
+}
+
+.month-row .month-name {
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: #1f4e78;
+  margin-right: 1rem;
+}
+
+.month-row .month-stats {
+  font-size: 0.82rem;
+  color: #475569;
+}

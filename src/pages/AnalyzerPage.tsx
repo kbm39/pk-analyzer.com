@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { extractTransactionsFromFile, lastPdfProblem, suggestCategory } from '../lib/extractTransactions'
 import { isSupabaseConfigured, supabase } from '../lib/supabase'
@@ -122,6 +122,13 @@ function sortTransactionsDescending(items: Transaction[]): Transaction[] {
   return [...items].sort((a, b) => b.date.localeCompare(a.date))
 }
 
+// "2026-11" -> "November 2026"
+function formatMonth(key: string): string {
+  const [year, month] = key.split('-').map(Number)
+  if (!year || !month) return key
+  return new Date(Date.UTC(year, month - 1, 1)).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+}
+
 function isMissingAccountColumn(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
   const e = value as { code?: string; message?: string }
@@ -190,7 +197,8 @@ export default function AnalyzerPage() {
   const [transactionReview, setTransactionReview] = useState<TransactionReview | null>(null)
   // True once the database has the "account" column.
   const [accountsSupported, setAccountsSupported] = useState(false)
-  const [oldestFirst, setOldestFirst] = useState(true)
+  // Newest transactions at the top by default; the Date header flips it.
+  const [oldestFirst, setOldestFirst] = useState(false)
   // Keys of marked duplicates the user chose to keep (everything else marked is deleted).
   const [keptDuplicates, setKeptDuplicates] = useState<Set<string>>(new Set())
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -405,6 +413,22 @@ export default function AnalyzerPage() {
       })
       .map((entry) => entry.tx)
   }, [oldestFirst, transactionSearchMode, transactionSearchTerm, transactions])
+
+  // Month headings only make sense when the list is in date order
+  // (not when search matches are pinned to the top).
+  const showMonthHeadings = !transactionSearchTerm.trim() || transactionSearchMode === 'filter'
+  const monthTotals = useMemo(() => {
+    const totals = new Map<string, { count: number; spent: number; credits: number }>()
+    for (const tx of displayedTransactions) {
+      const key = tx.date.slice(0, 7)
+      const t = totals.get(key) ?? { count: 0, spent: 0, credits: 0 }
+      t.count += 1
+      if (tx.amount < 0) t.spent += -tx.amount
+      else t.credits += tx.amount
+      totals.set(key, t)
+    }
+    return totals
+  }, [displayedTransactions])
 
   const summarySource = useMemo(
     () => (transactionSearchMode === 'filter' ? displayedTransactions : transactions),
@@ -1644,8 +1668,26 @@ export default function AnalyzerPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {displayedTransactions.map((tx) => (
-                    <tr key={tx.id}>
+                  {displayedTransactions.map((tx, index) => {
+                    const month = tx.date.slice(0, 7)
+                    const newMonth = showMonthHeadings && (index === 0 || displayedTransactions[index - 1].date.slice(0, 7) !== month)
+                    const totals = monthTotals.get(month)
+                    return (
+                    <Fragment key={tx.id}>
+                    {newMonth && (
+                      <tr className="month-row">
+                        <td colSpan={6}>
+                          <span className="month-name">{formatMonth(month)}</span>
+                          {totals && (
+                            <span className="month-stats">
+                              {totals.count} transaction{totals.count === 1 ? '' : 's'} · Spent {formatAmount(totals.spent)}
+                              {totals.credits > 0 ? ` · Credits ${formatAmount(totals.credits)}` : ''}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                    <tr>
                       <td>{tx.date}</td>
                       <td>{tx.description}</td>
                       <td className={tx.amount < 0 ? 'negative' : 'positive'}>{formatAmount(tx.amount)}</td>
@@ -1682,7 +1724,9 @@ export default function AnalyzerPage() {
                         {sourceLabel(tx.source)}
                       </td>
                     </tr>
-                  ))}
+                    </Fragment>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
