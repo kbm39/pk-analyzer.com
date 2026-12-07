@@ -5,6 +5,7 @@ import './App.css'
 import LoginPage from './pages/LoginPage'
 import SignupPage from './pages/SignupPage'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
+import ResetPasswordPage from './pages/ResetPasswordPage'
 import DashboardPage from './pages/DashboardPage'
 import AnalyzerPage from './pages/AnalyzerPage'
 import { supabase } from './lib/supabase'
@@ -101,6 +102,8 @@ export default function App() {
             </GuestGuard>
           }
         />
+        {/* No guard: the reset link signs the user in, and they must still see this page. */}
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route
           path="/dashboard"
           element={
