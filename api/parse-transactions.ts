@@ -44,7 +44,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 Then extract every transaction from this bank statement as a valid JSON array. Each item must have:
 - "date": string in YYYY-MM-DD format
 - "description": string (merchant/payee name)
-- "amount": number (negative for debits/withdrawals, positive for credits/deposits)
+- "amount": number from the account holder's point of view: NEGATIVE for every purchase, charge, fee, interest or withdrawal (money spent); POSITIVE only for payments to the card, refunds, credits, rebates and deposits (money received). Credit card statements often print purchases as positive numbers: make them negative anyway.
 
 After the ACCOUNT line, return ONLY the JSON array, no explanation. Example:
 ACCOUNT: Chase

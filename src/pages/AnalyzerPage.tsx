@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { extractTransactionsFromFile, lastPdfProblem, suggestCategory } from '../lib/extractTransactions'
 import { isSupabaseConfigured, supabase } from '../lib/supabase'
 import { ACCOUNT_OPTIONS, UNASSIGNED, guessAccount } from '../lib/accounts'
+import { fixSigns } from '../lib/signs'
 import {
   addToIndex,
   buildIndex,
@@ -527,10 +528,14 @@ export default function AnalyzerPage() {
       // 1. Read every selected file.
       const prepared: PreparedStatement[] = []
       const unreadable: string[] = []
+      const signFixed: string[] = []
 
       for (const file of selectedFiles) {
         try {
-          const parsed = await extractTransactionsFromFile(file)
+          const extracted = await extractTransactionsFromFile(file)
+          // Charges must be negative; some exports (e.g. Amex spreadsheets) write them as positive.
+          const { rows: parsed, flipped } = fixSigns(extracted)
+          if (flipped) signFixed.push(file.name)
           if (parsed.length === 0) {
             unreadable.push(lastPdfProblem && file.name.toLowerCase().endsWith('.pdf') ? `${file.name} (${lastPdfProblem})` : file.name)
             continue
@@ -599,6 +604,9 @@ export default function AnalyzerPage() {
       }
       if (unreadable.length > 0) {
         notes.push(`No transactions found in ${unreadable.join(', ')}.`)
+      }
+      if (signFixed.length > 0) {
+        notes.push(`Charges in ${signFixed.join(', ')} were listed as positive numbers and have been made negative.`)
       }
 
       // 3. Ask before touching anything that is already loaded.
