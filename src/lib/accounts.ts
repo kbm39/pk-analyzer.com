@@ -1,6 +1,6 @@
 // Which account (card or ledger) a statement belongs to.
 
-export const ACCOUNT_OPTIONS = ['Amex', 'Citibank', 'Quicken ledger']
+export const ACCOUNT_OPTIONS = ['Amex Blue Business Cash', 'Amex Platinum', 'Amex Hilton Honors', 'Amex Bonvoy Bevy', 'Citibank', 'Quicken ledger']
 export const UNASSIGNED = 'Unassigned'
 
 /** Maps an issuer name as written on a statement to a short account label. */
@@ -8,10 +8,15 @@ export function normalizeAccount(raw: string | null | undefined): string | null 
   const value = (raw ?? '').trim()
   if (!value) return null
   const lower = value.toLowerCase()
+  // Card names as Quicken and statements write them, mapped to the labels used in the analyzer.
+  if (/hilton/.test(lower)) return 'Amex Hilton Honors'
+  if (/bevy|bonvoy/.test(lower)) return 'Amex Bonvoy Bevy'
+  if (/blue business|business cash/.test(lower)) return 'Amex Blue Business Cash'
+  if (/platinum/.test(lower) && /amex|american express|platinum card/.test(lower)) return 'Amex Platinum'
   if (/american express|\bamex\b/.test(lower)) return 'Amex'
-  if (/\bciti(bank|group|cards)?\b/.test(lower)) return 'Citibank'
+  if (/\bciti(bank|group|cards)?\b|citi®|aadvantage/.test(lower)) return 'Citibank'
   if (/quicken/.test(lower)) return 'Quicken ledger'
-  return value
+  return value.replace(/[®™]/g, '').replace(/\s+/g, ' ').trim()
 }
 
 const MONTHS = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d/i

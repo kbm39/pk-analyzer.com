@@ -7,6 +7,8 @@ export type ParsedTransaction = {
   category?: string
   /** Card issuer or bank named on the statement, when the reader could tell. */
   account?: string
+  /** True when the row came from a Quicken export: its category is Quicken's and should be kept. */
+  fromQuicken?: boolean
 }
 
 // A full checkbook register can run to thousands of rows.
@@ -125,9 +127,93 @@ function getColumnIndex(headers: string[], aliases: string[]): number {
   return headers.findIndex((header) => aliases.some((alias) => header.includes(alias)))
 }
 
+// Quicken "Category Transaction" style reports. Categories are headings, not
+// columns, and each transaction line names the Quicken account:
+//
+//   "Category",,Date,Account,Payee,Amount
+//   "Expenses",,,,,
+//   ,"Auto & Transport",,,,
+//   ," - Auto Insurance",,,,
+//   ,,"1/11/24","Discover","SPI*PURE WHITE PLAINS NY","-1,686.00"
+//   ," -  - Total Auto Insurance",,,,"-1,776.00"
+//
+// Each transaction gets "Auto & Transport: Auto Insurance" as its category and
+// the Quicken account ("Discover") as its account.
+function isQuickenReport(lines: string[]): boolean {
+  const top = lines.slice(0, 15)
+  return top.some((line) => {
+    const cells = splitCsvRow(line.toLowerCase(), ',').map((c) => c.trim())
+    return cells[0] === 'category' && cells.includes('date') && cells.includes('account') && cells.includes('payee') && cells.includes('amount')
+  })
+}
+
+function parseQuickenReport(lines: string[]): ParsedTransaction[] {
+  const headerIndex = lines.findIndex((line) => {
+    const cells = splitCsvRow(line.toLowerCase(), ',').map((c) => c.trim())
+    return cells[0] === 'category' && cells.includes('date') && cells.includes('amount')
+  })
+  if (headerIndex < 0) return []
+  const header = splitCsvRow(lines[headerIndex].toLowerCase(), ',').map((c) => c.trim())
+  const dateCol = header.indexOf('date')
+  const accountCol = header.indexOf('account')
+  const payeeCol = header.indexOf('payee')
+  const memoCol = header.findIndex((h) => h === 'memo' || h === 'memo/notes' || h === 'notes')
+  const amountCol = header.indexOf('amount')
+
+  // path[0] = "Auto & Transport", path[1] = "Auto Insurance", ...
+  const path: string[] = []
+  const records: ParsedTransaction[] = []
+
+  for (let i = headerIndex + 1; i < lines.length && records.length < MAX_TRANSACTIONS; i += 1) {
+    const cells = splitCsvRow(lines[i], ',')
+    if (cells.every((c) => !c.trim() || /^-+$/.test(c.trim()))) continue
+
+    const rawDate = (cells[dateCol] ?? '').trim()
+    if (rawDate) {
+      const date = qifDate(rawDate)
+      const amount = toNumber(cells[amountCol] ?? '')
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || amount === null) continue
+      const payee = (cells[payeeCol] ?? '').trim()
+      const memo = memoCol >= 0 ? (cells[memoCol] ?? '').trim() : ''
+      const quickenAccount = accountCol >= 0 ? (cells[accountCol] ?? '').trim() : ''
+      const category = path.filter((part) => !/^(expenses|income|transfers?|uncategorized)$/i.test(part)).join(': ')
+      records.push({
+        date,
+        description: payee || memo || 'Unknown',
+        amount,
+        ...(category ? { category } : {}),
+        ...(quickenAccount ? { account: quickenAccount } : {}),
+        fromQuicken: true,
+      })
+      continue
+    }
+
+    // A heading or a total line. Its text is in column 0 (top level) or 1.
+    const labelCol = (cells[0] ?? '').trim() ? 0 : 1
+    const raw = cells[labelCol] ?? ''
+    const depthMarks = (raw.match(/^\s*((?:-\s+)*)/)?.[1] ?? '').split('-').length - 1
+    const label = raw.replace(/^\s*(?:-\s+)*/, '').trim()
+    if (!label || /^total\b/i.test(label)) continue
+
+    // Column 0 holds the top level (Expenses / Income); column 1 holds categories,
+    // one " - " per level below the first.
+    const depth = labelCol === 0 ? 0 : 1 + depthMarks
+    path.length = depth
+    // "Auto & Transport (Other)" means transactions in the parent category itself.
+    path[depth] = label.replace(/\s*\(other\)$/i, '')
+    if (depth > 0 && path[depth] === path[depth - 1]) path.length = depth
+  }
+
+  return records
+}
+
 function parseCsv(text: string): ParsedTransaction[] {
-  const lines = text
-    .split(/\r?\n/)
+  const rawLines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
+  if (isQuickenReport(rawLines)) {
+    debugLog('CSV looks like a Quicken report; reading categories from its headings')
+    return parseQuickenReport(rawLines)
+  }
+  const lines = rawLines
     .map((line) => line.trim())
     .filter(Boolean)
 
@@ -219,9 +305,10 @@ function parseQif(text: string): ParsedTransaction[] {
       const description = (current.payee || current.memo || 'Unknown').replace(/\s+/g, ' ').trim()
       let category = current.category?.trim()
       if (category && /^\[.*\]$/.test(category)) category = 'Transfer'
-      if (category) category = category.split(':')[0].trim()
+      // Keep Quicken's full category, e.g. "Auto & Transport: Gas & Fuel".
+      if (category) category = category.split(':').map((part) => part.trim()).filter(Boolean).join(': ')
       if (/^\d{4}-\d{2}-\d{2}$/.test(current.date)) {
-        records.push({ date: current.date, description, amount: current.amount, ...(category ? { category } : {}) })
+        records.push({ date: current.date, description, amount: current.amount, ...(category ? { category } : {}), fromQuicken: true })
       }
     }
     current = {}

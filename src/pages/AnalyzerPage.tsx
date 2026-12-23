@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { extractTransactionsFromFile, lastPdfProblem, suggestCategory } from '../lib/extractTransactions'
 import { isSupabaseConfigured, supabase } from '../lib/supabase'
-import { ACCOUNT_OPTIONS, UNASSIGNED, guessAccount } from '../lib/accounts'
+import { ACCOUNT_OPTIONS, UNASSIGNED, guessAccount, normalizeAccount } from '../lib/accounts'
 import { fixSigns } from '../lib/signs'
 import {
   addToIndex,
@@ -543,20 +543,27 @@ export default function AnalyzerPage() {
             unreadable.push(lastPdfProblem && file.name.toLowerCase().endsWith('.pdf') ? `${file.name} (${lastPdfProblem})` : file.name)
             continue
           }
-          const account = guessAccount(file.name, parsed, transactions)
+          const fileAccount = guessAccount(file.name, parsed.filter((tx) => !tx.fromQuicken), transactions)
           prepared.push({
             fileName: file.name,
-            rows: parsed.map((tx, index) => ({
-              ...tx,
-              source: file.name,
-              account,
-              id: `${tx.date}-${index}-${Math.random().toString(36).slice(2, 8)}`,
-              // Priority: 1) your payee rules (including categories you changed by hand),
-              // 2) category in the file, 3) heuristic suggestion
-              category:
-                applyPayeeRule(tx.description) ??
-                (tx.category && tx.category.trim() ? tx.category.trim() : suggestCategory(tx.description, tx.amount)),
-            })),
+            rows: parsed.map((tx, index) => {
+              const fileCategory = tx.category && tx.category.trim() ? tx.category.trim() : null
+              return {
+                ...tx,
+                source: file.name,
+                // Quicken exports name the account on every line ("Chase Freedom",
+                // "Hilton Honors Card"); keep it per transaction. Other files use one account.
+                account: tx.fromQuicken
+                  ? normalizeAccount(tx.account) ?? 'Quicken ledger'
+                  : fileAccount,
+                id: `${tx.date}-${index}-${Math.random().toString(36).slice(2, 8)}`,
+                // Quicken files: Quicken's category is kept as is.
+                // Other files: 1) your payee rules, 2) category in the file, 3) heuristic suggestion.
+                category: tx.fromQuicken && fileCategory
+                  ? fileCategory
+                  : applyPayeeRule(tx.description) ?? fileCategory ?? suggestCategory(tx.description, tx.amount),
+              }
+            }),
           })
         } catch (fileError) {
           console.warn(`Could not read ${file.name}`, fileError)
