@@ -212,9 +212,47 @@ export default function WelcomePage() {
         </div>
       </section>
 
-      <section id="tax" className="wl-sec wl-tax">
+      <section id="talk" className="wl-sec">
         <div className="wl-wrap">
           <p className="wl-step">5</p>
+          <h2>Talk through the hard calls</h2>
+          <p className="wl-lead">
+            Some questions have real money on the line and no button to press. Ask the assistant in plain
+            English. It answers from your own transactions, explains the rule, asks for the facts only you
+            know, and proposes the change. Nothing changes until you press Apply.
+          </p>
+          <div className="wl-grid wl-talk">
+            <figure className="wl-video">
+              <video controls preload="metadata" poster="/hard-calls-poster.jpg" playsInline>
+                <source src="/hard-calls.mp4" type="video/mp4" />
+              </video>
+              <figcaption>A real example, 85 seconds, with narration and captions.</figcaption>
+            </figure>
+            <figure className="wl-shot" aria-label="Assistant conversation">
+              <div className="wl-shot-bar">Assistant</div>
+              <div className="wl-chat">
+                <p className="wl-q">If we reduced the guns and included a portion for enjoyment, would that go a long way with the IRS?</p>
+                <div className="wl-a">
+                  <p>Yes, and it is the honest way to handle mixed-use spending. The personal part of a mixed expense is not deductible anyway.</p>
+                  <p>Range costs running about six times your royalties invite a hobby-loss question, which could put the whole business loss at risk. A reasonable split you document removes that red flag, shows good faith and helps guard against a 20% accuracy penalty.</p>
+                  <p>You can use a flat percentage, or count trip by trip. What business share do you want?</p>
+                </div>
+                <p className="wl-q">50%</p>
+                <div className="wl-prop">
+                  <strong>Proposed: claim range costs at a 50% business share</strong>
+                  <span>Range fees, ammo, gear, memberships, range lunches and range mileage</span>
+                  <span className="wl-chip wl-chip-on">Apply</span>
+                </div>
+                <p className="wl-cap">Result: deductions about 17% lower, claimed loss about 18% lower, and a note for the accountant.</p>
+              </div>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section id="tax" className="wl-sec wl-tax">
+        <div className="wl-wrap">
+          <p className="wl-step">6</p>
           <h2>Tax time, already done</h2>
           <p className="wl-lead">
             Because every charge is sorted and traced to its statement, PK Analyzer can hand your
