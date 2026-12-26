@@ -685,3 +685,25 @@ button.danger-small:hover {
   margin: 0.9rem 0 0;
   font-weight: 600;
 }
+
+/* Assistant panel */
+.ai-launch { position: fixed; right: 1.25rem; bottom: 1.25rem; z-index: 40; border-radius: 999px; padding: .8rem 1.2rem; box-shadow: 0 10px 30px -10px rgba(15,23,42,.5); }
+.ai-panel { position: fixed; right: 1rem; bottom: 1rem; z-index: 40; width: min(440px, calc(100vw - 2rem)); height: min(680px, calc(100vh - 2rem)); display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 24px 60px -20px rgba(15,23,42,.45); overflow: hidden; }
+.ai-head { display: flex; align-items: baseline; gap: .6rem; padding: .8rem 1rem; border-bottom: 1px solid var(--line); background: #0f172a; color: #fff; }
+.ai-head .muted { color: #94a3b8; font-size: .75rem; flex: 1; }
+.ai-close { background: transparent; color: #fff; border: 0; font-size: 1.4rem; line-height: 1; padding: 0 .2rem; cursor: pointer; }
+.ai-body { flex: 1; overflow-y: auto; padding: 1rem; display: flex; flex-direction: column; gap: .75rem; }
+.ai-empty p { color: var(--muted); margin-bottom: .75rem; }
+.ai-starter { display: block; width: 100%; text-align: left; margin-bottom: .5rem; background: #f1f5f9; color: var(--text); border: 1px solid var(--line); }
+.ai-msg { max-width: 92%; }
+.ai-user { align-self: flex-end; }
+.ai-user .ai-text { background: var(--brand); color: #fff; border-radius: 14px 14px 4px 14px; padding: .55rem .8rem; }
+.ai-assistant .ai-text { background: #f1f5f9; border-radius: 14px 14px 14px 4px; padding: .6rem .85rem; white-space: pre-wrap; }
+.ai-thinking { color: var(--muted); font-style: italic; }
+.ai-prop { margin-top: .5rem; border: 1px solid var(--brand); border-radius: 12px; padding: .75rem .85rem; background: #f0fdfa; }
+.ai-prop-sum { font-weight: 600; margin-bottom: .4rem; }
+.ai-change { font-size: .88rem; margin-bottom: .4rem; }
+.ai-change ul { margin: .25rem 0 0; padding-left: 1rem; font-size: .8rem; }
+.ai-prop-act { display: flex; gap: .5rem; margin-top: .5rem; }
+.ai-input { display: flex; gap: .5rem; padding: .75rem; border-top: 1px solid var(--line); }
+.ai-input textarea { flex: 1; resize: none; font: inherit; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: 10px; }

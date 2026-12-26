@@ -4,6 +4,7 @@ import { extractTransactionsFromFile, lastPdfProblem, suggestCategory } from '..
 import { isSupabaseConfigured, supabase } from '../lib/supabase'
 import { ACCOUNT_OPTIONS, UNASSIGNED, guessAccount, normalizeAccount } from '../lib/accounts'
 import { fixSigns } from '../lib/signs'
+import AssistantPanel from '../components/AssistantPanel'
 import {
   addToIndex,
   buildIndex,
@@ -231,6 +232,8 @@ export default function AnalyzerPage() {
     matchingCount: number
   } | null>(null)
   const [applyingCategoryChange, setApplyingCategoryChange] = useState(false)
+  // Bumped after the assistant changes data, to reload everything.
+  const [dataVersion, setDataVersion] = useState(0)
 
   const isMissingPayeeRulesTableError = (value: unknown): boolean => {
     if (!value || typeof value !== 'object') return false
@@ -367,7 +370,7 @@ export default function AnalyzerPage() {
     }
 
     void loadSavedData()
-  }, [])
+  }, [dataVersion])
 
   const displayedTransactions = useMemo(() => {
     const byDate = (a: Transaction, b: Transaction) =>
@@ -2090,6 +2093,14 @@ export default function AnalyzerPage() {
           </div>
         </div>
       )}
+      <AssistantPanel
+        userId={userId}
+        categories={categories}
+        onApplied={(text) => {
+          setMessage(text)
+          setDataVersion((v) => v + 1)
+        }}
+      />
     </main>
   )
 }
