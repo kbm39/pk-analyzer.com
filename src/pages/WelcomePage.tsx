@@ -167,6 +167,8 @@ export default function WelcomePage() {
               statement is sorted the same way, so the work shrinks each month.
             </p>
             <ul className="wl-points">
+              <li>Quicken checkbook files keep their own categories</li>
+              <li>Credit card statements, like American Express, get your saved rules automatically</li>
               <li>188 rules learned in this account</li>
               <li>Newest first, with each month set apart</li>
               <li>Source file and card on every line</li>
