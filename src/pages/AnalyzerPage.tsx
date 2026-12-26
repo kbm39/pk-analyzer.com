@@ -234,6 +234,9 @@ export default function AnalyzerPage() {
   const [applyingCategoryChange, setApplyingCategoryChange] = useState(false)
   // Bumped after the assistant changes data, to reload everything.
   const [dataVersion, setDataVersion] = useState(0)
+  // The saved payee rules list starts folded away to save space.
+  const [showRules, setShowRules] = useState(false)
+  const [ruleFilter, setRuleFilter] = useState('')
 
   const isMissingPayeeRulesTableError = (value: unknown): boolean => {
     if (!value || typeof value !== 'object') return false
@@ -1615,6 +1618,22 @@ export default function AnalyzerPage() {
         {message ? <p className="status success">{message}</p> : null}
 
         {payeeRules.length > 0 ? (
+          <div className="rules-toggle">
+            <button type="button" className="secondary" onClick={() => setShowRules((v) => !v)} aria-expanded={showRules}>
+              {showRules ? 'Hide saved rules' : `Show saved rules (${payeeRules.length})`}
+            </button>
+            {showRules ? (
+              <input
+                type="search"
+                placeholder="Find a rule by payee or category"
+                value={ruleFilter}
+                onChange={(e) => setRuleFilter(e.target.value)}
+              />
+            ) : null}
+          </div>
+        ) : null}
+
+        {payeeRules.length > 0 && showRules ? (
           <table className="payee-rules-table">
             <thead>
               <tr>
@@ -1624,7 +1643,12 @@ export default function AnalyzerPage() {
               </tr>
             </thead>
             <tbody>
-              {payeeRules.map((rule) => (
+              {payeeRules
+                .filter((rule) => {
+                  const f = ruleFilter.trim().toLowerCase()
+                  return !f || rule.payee_pattern.toLowerCase().includes(f) || rule.category_name.toLowerCase().includes(f)
+                })
+                .map((rule) => (
                 <tr key={rule.id}>
                   <td>{rule.payee_pattern}</td>
                   <td>{rule.category_name}</td>
@@ -1641,9 +1665,9 @@ export default function AnalyzerPage() {
               ))}
             </tbody>
           </table>
-        ) : (
+        ) : payeeRules.length === 0 ? (
           <p className="muted">No payee rules yet.</p>
-        )}
+        ) : null}
       </section>
 
       <section className="card">

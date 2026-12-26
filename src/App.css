@@ -707,3 +707,6 @@ button.danger-small:hover {
 .ai-prop-act { display: flex; gap: .5rem; margin-top: .5rem; }
 .ai-input { display: flex; gap: .5rem; padding: .75rem; border-top: 1px solid var(--line); }
 .ai-input textarea { flex: 1; resize: none; font: inherit; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: 10px; }
+
+.rules-toggle { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; margin-top: .75rem; }
+.rules-toggle input { flex: 1; min-width: 220px; }
