@@ -89,7 +89,8 @@ export const DEFAULT_RULES: TaxRule[] = [
   B('', 'Other P&K business expenses', { categories: BIZ_CATS, note: 'Check the business purpose' }),
   // Medical (Schedule A)
   { match: 'ONEREP', section: 'medical', line: 'Not medical (misfiled)', include: false, note: 'Privacy service' },
-  { match: 'DESIGNS FOR HEALTH|OURARING|WITHINGS', section: 'medical', line: 'Probably not deductible', include: false, note: 'Deductible only if prescribed for a condition' },
+  { match: 'DESIGNS FOR HEALTH', section: 'medical', line: 'Supplements on nutritionist advice (accountant to decide)', include: false, note: 'Recommended by the nutritionist the doctor referred Kevin to; a doctor note would strengthen it' },
+  { match: 'OURARING|WITHINGS', section: 'medical', line: 'Probably not deductible', include: false, note: 'Deductible only if prescribed for a condition' },
   { match: 'CLUBCORP|BEACHFRONT POOLS|LESLIES POOL', section: 'medical', line: 'Prescribed exercise (needs doctor letter)', include: true, note: 'Exercise prescribed by a doctor; keep the letter or prescription' },
   { match: '^CHECK', categories: ['Healthcare'], section: 'medical', line: 'Prescribed exercise (needs doctor letter)', include: true, note: 'Personal trainer, prescribed by a doctor' },
   { match: '^CHECK', categories: ['Healthcare', ...OTHER], amounts: [150], section: 'medical', line: 'Prescribed exercise (needs doctor letter)', include: true, note: 'Personal trainer, prescribed by a doctor' },
