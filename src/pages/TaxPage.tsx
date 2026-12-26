@@ -141,6 +141,7 @@ export default function TaxPage() {
         <h1>Tax report</h1>
         <nav className="page-nav">
           <Link to="/analyzer">Analyzer</Link>
+          <Link to="/reports">Reports</Link>
           <Link to="/dashboard">Dashboard</Link>
         </nav>
       </header>

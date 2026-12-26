@@ -30,6 +30,7 @@ type Change =
   | { kind: 'payee_rule'; pattern: string; to_category: string; reason?: string }
   | { kind: 'tax_rule'; rule: Record<string, unknown>; reason?: string }
   | { kind: 'tax_setting'; setting: 'firearms_pct' | 'mileage_rate'; value: number; year?: string; reason?: string }
+  | { kind: 'balance_item'; item: { side: 'asset' | 'liability'; entity: 'P&K Publications' | 'Personal'; name: string; value: number; note?: string }; reason?: string }
 
 type Proposal = {
   summary: string
@@ -75,7 +76,7 @@ const TOOLS = [
   {
     name: 'propose_changes',
     description:
-      'Propose changes for the user to approve. Nothing changes until the user presses Apply. Use transaction ids from search_transactions. Kinds: "recategorize" (move transactions to a category), "set_account" (relabel which card or account), "payee_rule" (file future charges whose description contains the pattern into a category), "tax_rule" (how the tax report treats matching charges, now and in future years), "tax_setting" (firearms_pct: range business share 0 to 1; mileage_rate: IRS rate in dollars per mile for a year).',
+      'Propose changes for the user to approve. Nothing changes until the user presses Apply. Use transaction ids from search_transactions. Kinds: "recategorize" (move transactions to a category), "set_account" (relabel which card or account), "payee_rule" (file future charges whose description contains the pattern into a category), "tax_rule" (how the tax report treats matching charges, now and in future years), "tax_setting" (firearms_pct: range business share 0 to 1; mileage_rate: IRS rate in dollars per mile for a year), "balance_item" (add an asset or liability to the balance sheet, only with a value the user gave you).',
     input_schema: {
       type: 'object',
       properties: {
@@ -107,6 +108,18 @@ const TOOLS = [
                 },
                 required: ['match', 'section', 'line', 'include'],
               },
+              item: {
+                type: 'object',
+                description: 'For balance_item',
+                properties: {
+                  side: { type: 'string', enum: ['asset', 'liability'] },
+                  entity: { type: 'string', enum: ['P&K Publications', 'Personal'] },
+                  name: { type: 'string' },
+                  value: { type: 'number', description: 'Positive dollars' },
+                  note: { type: 'string' },
+                },
+                required: ['side', 'entity', 'name', 'value'],
+              },
               setting: { type: 'string', enum: ['firearms_pct', 'mileage_rate'] },
               value: { type: 'number' },
               year: { type: 'string' },
@@ -135,6 +148,7 @@ How to help:
 - When the conversation settles how something should be filed, call propose_changes with the exact transaction ids (search first). Also propose a payee_rule when future charges from that payee should be filed the same way.
 - Never say a change has been made. Changes happen only when the user presses Apply on your proposal.
 - The app has a Tax report page. It sorts a year into business (Schedule C) lines, medical, charity and other itemized items using built-in rules plus the user's saved tax rules (get_tax_settings). When a talk settles how a kind of charge should be treated at tax time, propose a tax_rule so the report and future years follow it; when it settles the range business share or a mileage rate, propose a tax_setting. Recategorize transactions too when the category itself is wrong.
+- The app also has a Reports page: P&K month by month (royalties saved from KDP reports against business costs), Amazon ads against royalties, subscriptions and repeat charges, spending by category year over year, and a balance sheet. Saved royalties and balance sheet items are in get_tax_settings (royalties, balance_sheet). Statements do not show account balances, so never invent a balance sheet value: ask, and propose a balance_item only with a figure the user gave.
 - Write "Internal Revenue Service" rather than "IRS".
 - Do not use em dashes or en dashes.`
 
@@ -263,6 +277,20 @@ async function runTool(db: SupabaseClient, name: string, input: any, proposals: 
         if (c.setting === 'firearms_pct' && (c.value < 0 || c.value > 1)) continue
         if (c.setting === 'mileage_rate' && (!c.year || c.value <= 0 || c.value > 5)) continue
         changes.push({ kind: 'tax_setting', setting: c.setting, value: c.value, year: c.year ? String(c.year) : undefined, reason: c.reason })
+        continue
+      }
+      if (c.kind === 'balance_item' && c.item && typeof c.item.name === 'string' && typeof c.item.value === 'number' && c.item.value >= 0) {
+        changes.push({
+          kind: 'balance_item',
+          reason: c.reason,
+          item: {
+            side: c.item.side === 'liability' ? 'liability' : 'asset',
+            entity: c.item.entity === 'Personal' ? 'Personal' : 'P&K Publications',
+            name: c.item.name.slice(0, 80),
+            value: Math.round(c.item.value * 100) / 100,
+            ...(c.item.note ? { note: String(c.item.note).slice(0, 160) } : {}),
+          },
+        })
         continue
       }
       if (c.kind === 'payee_rule' && c.pattern && c.to_category) {

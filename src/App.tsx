@@ -10,6 +10,7 @@ import DashboardPage from './pages/DashboardPage'
 import AnalyzerPage from './pages/AnalyzerPage'
 import WelcomePage from './pages/WelcomePage'
 import TaxPage from './pages/TaxPage'
+import ReportsPage from './pages/ReportsPage'
 import { supabase } from './lib/supabase'
 
 function AuthGuard({
@@ -121,6 +122,14 @@ export default function App() {
           element={
             <AuthGuard session={session}>
               <DashboardPage />
+            </AuthGuard>
+          }
+        />
+        <Route
+          path="/reports"
+          element={
+            <AuthGuard session={session}>
+              <ReportsPage />
             </AuthGuard>
           }
         />

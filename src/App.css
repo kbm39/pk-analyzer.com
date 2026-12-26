@@ -733,3 +733,20 @@ button.danger-small:hover {
   .tax-page details { display: block; }
   .card { box-shadow: none; break-inside: avoid; }
 }
+
+/* Reports */
+.rp-tabs { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.rp-bars { display: flex; flex-direction: column; gap: .35rem; margin: 1rem 0; }
+.rp-bar-row { display: grid; grid-template-columns: 90px 1fr; gap: .6rem; align-items: center; font-size: .85rem; }
+.rp-bar-label { color: var(--muted); }
+.rp-bar-cell { display: flex; flex-direction: column; gap: 2px; }
+.rp-bar { height: 9px; border-radius: 4px; min-width: 1px; }
+.rp-a { background: var(--brand); }
+.rp-b { background: #d97706; }
+.rp-legend { display: flex; align-items: center; gap: .4rem; font-size: .85rem; color: var(--muted); }
+.rp-key { display: inline-block; width: 14px; height: 9px; border-radius: 3px; margin-left: .6rem; }
+.rp-flag { margin-left: .5rem; font-size: .72rem; font-weight: 700; color: #b45309; background: #fef3c7; padding: .05rem .4rem; border-radius: 6px; }
+.tax-table td.neg { color: #b42318; }
+.rp-head td { font-weight: 700; background: #f1f5f9; }
+.rp-bs h3 { margin: 1.2rem 0 .3rem; }
+.rp-bs-form { flex-wrap: wrap; margin-top: 1rem; }

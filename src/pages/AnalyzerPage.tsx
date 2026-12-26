@@ -1511,6 +1511,7 @@ export default function AnalyzerPage() {
       <header className="page-header">
         <h1>Analyzer</h1>
         <nav className="page-nav">
+          <Link to="/reports">Reports</Link>
           <Link to="/tax">Tax report</Link>
           <Link to="/dashboard">Back to Dashboard</Link>
           <button type="button" className="secondary" onClick={handleSignOut}>

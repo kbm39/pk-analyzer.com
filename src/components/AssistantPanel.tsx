@@ -14,7 +14,8 @@ type TaxRuleIn = {
   note?: string
 }
 type Change = {
-  kind: 'recategorize' | 'set_account' | 'payee_rule' | 'tax_rule' | 'tax_setting'
+  kind: 'recategorize' | 'set_account' | 'payee_rule' | 'tax_rule' | 'tax_setting' | 'balance_item'
+  item?: { side: 'asset' | 'liability'; entity: string; name: string; value: number; note?: string }
   rule?: TaxRuleIn
   setting?: 'firearms_pct' | 'mileage_rate'
   value?: number
@@ -150,7 +151,7 @@ export default function AssistantPanel({
           }
           moved += c.transaction_ids.length
         }
-        if ((c.kind === 'tax_rule' && c.rule) || (c.kind === 'tax_setting' && c.setting)) {
+        if ((c.kind === 'tax_rule' && c.rule) || (c.kind === 'tax_setting' && c.setting) || (c.kind === 'balance_item' && c.item)) {
           const { data: row } = await supabase.from('tax_settings').select('settings').eq('user_id', userId).maybeSingle()
           const current = ((row as { settings?: Record<string, any> } | null)?.settings ?? {}) as Record<string, any>
           const next: Record<string, any> = { ...current }
@@ -158,6 +159,10 @@ export default function AssistantPanel({
           if (c.kind === 'tax_setting' && c.setting === 'firearms_pct' && typeof c.value === 'number') next.firearms_pct = c.value
           if (c.kind === 'tax_setting' && c.setting === 'mileage_rate' && typeof c.value === 'number' && c.year) {
             next.mileage_rates = { ...(current.mileage_rates ?? {}), [c.year]: c.value }
+          }
+          if (c.kind === 'balance_item' && c.item) {
+            const bs = (current.balance_sheet as { as_of?: string; items?: unknown[] } | undefined) ?? {}
+            next.balance_sheet = { ...bs, items: [...(bs.items ?? []), { id: String(Date.now()) + Math.random().toString(36).slice(2, 6), ...c.item }] }
           }
           const { error: e } = await supabase.from('tax_settings').upsert({ user_id: userId, settings: next, updated_at: new Date().toISOString() })
           if (e) throw e
@@ -238,6 +243,10 @@ export default function AssistantPanel({
                         <b>Tax rule:</b> charges matching "{c.rule.match || 'any'}"{c.rule.categories?.length ? ` in ${c.rule.categories.join(', ')}` : ''}
                         {c.rule.amounts?.length ? ` for $${c.rule.amounts.join(' or $')}` : ''} go to <b>{c.rule.line}</b> ({c.rule.include ? 'counted' : 'not counted'}
                         {typeof c.rule.share === 'number' ? `, ${Math.round(c.rule.share * 100)}% business` : c.rule.share === 'firearms' ? ', at the range share' : ''})
+                      </p>
+                    ) : c.kind === 'balance_item' && c.item ? (
+                      <p>
+                        <b>Balance sheet:</b> add {c.item.side === 'asset' ? 'asset' : 'liability'} "{c.item.name}" ({c.item.entity}) at <b>{fmt(c.item.value)}</b>
                       </p>
                     ) : c.kind === 'tax_setting' ? (
                       <p>
