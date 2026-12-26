@@ -124,3 +124,7 @@
 .wl-sec-card h3 { font-size: 1.05rem; margin-bottom: .5rem; color: var(--teal-dk); }
 .wl-sec-card p { font-size: .93rem; margin: 0; }
 @media (max-width: 860px) { .wl-sec-grid { grid-template-columns: 1fr; } }
+
+.wl-tour { padding-top: 1rem; text-align: center; }
+.wl-tour .wl-lead { margin-left: auto; margin-right: auto; }
+.wl-video-main { max-width: 960px; margin: 0 auto; }

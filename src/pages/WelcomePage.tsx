@@ -34,6 +34,7 @@ export default function WelcomePage() {
         <div className="wl-wrap wl-top-in">
           <span className="wl-logo">PK Analyzer</span>
           <nav>
+            <a href="#tour">Watch the tour</a>
             <a href="#how">How it works</a>
             <a href="#tax">Tax time</a>
             <a href="#security">Security</a>
@@ -52,7 +53,8 @@ export default function WelcomePage() {
             things filed. At tax time, your business expenses, mileage and receipts are already organized.
           </p>
           <div className="wl-cta">
-            <Link to="/login" className="wl-btn">Sign in</Link>
+            <a className="wl-btn" href="#tour">Watch the 3-minute tour</a>
+            <Link to="/login" className="wl-btn wl-btn-ghost">Sign in</Link>
             <a className="wl-btn wl-btn-ghost" href="mailto:kmartin@pandkpublications.com?subject=PK%20Analyzer%20access">
               Request access
             </a>
@@ -66,6 +68,21 @@ export default function WelcomePage() {
             ))}
           </div>
           <p className="wl-note">Real numbers from one account, January 2025 to December 2026.</p>
+        </div>
+      </section>
+
+      <section id="tour" className="wl-sec wl-tour">
+        <div className="wl-wrap">
+          <h2>See it in three minutes</h2>
+          <p className="wl-lead">
+            A narrated tour with captions: uploading, duplicates, categories, exports, tax time, a real hard
+            call talked through, and how your data is protected.
+          </p>
+          <figure className="wl-video wl-video-main">
+            <video controls preload="metadata" poster="/tour-poster.jpg" playsInline>
+              <source src="/tour.mp4" type="video/mp4" />
+            </video>
+          </figure>
         </div>
       </section>
 
@@ -227,12 +244,12 @@ export default function WelcomePage() {
               <video controls preload="metadata" poster="/hard-calls-poster.jpg" playsInline>
                 <source src="/hard-calls.mp4" type="video/mp4" />
               </video>
-              <figcaption>A real example, 85 seconds, with narration and captions.</figcaption>
+              <figcaption>The hard-call part of the tour on its own: 86 seconds, narrated, with captions.</figcaption>
             </figure>
             <figure className="wl-shot" aria-label="Assistant conversation">
               <div className="wl-shot-bar">Assistant</div>
               <div className="wl-chat">
-                <p className="wl-q">If we reduced the guns and included a portion for enjoyment, would that go a long way with the IRS?</p>
+                <p className="wl-q">If we reduced the guns and included a portion for enjoyment, would that go a long way with the Internal Revenue Service?</p>
                 <div className="wl-a">
                   <p>Yes, and it is the honest way to handle mixed-use spending. The personal part of a mixed expense is not deductible anyway.</p>
                   <p>Range costs running about six times your royalties invite a hobby-loss question, which could put the whole business loss at risk. A reasonable split you document removes that red flag, shows good faith and helps guard against a 20% accuracy penalty.</p>
