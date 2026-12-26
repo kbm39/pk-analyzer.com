@@ -65,7 +65,8 @@ export const DEFAULT_RULES: TaxRule[] = [
   { match: 'CHEVRON|UNION 76|EXXON|SHELL|ARCO|RALPHS FUEL|FUEL|CAR WASH|JLR|FINISH LINE', categories: ['Transport'], section: 'exclude', line: 'Fuel and car costs (standard mileage rate is used)', include: false },
   // Business, flagged
   B('C2 TACTICAL', 'Review: possibly firearms, filed under PK', { include: false, categories: BIZ_CATS, note: 'Move to firearms training if it was for the business' }),
-  B('SIRIUS|BEST PRICE CLUB', 'Review: possibly personal', { include: false, categories: BIZ_CATS, note: 'Include only if used for the business' }),
+  B('BEST PRICE CLUB', 'Software, AI tools & subscriptions', { categories: [...BIZ_CATS, ...OTHER], note: 'Best Price Club, an app Kevin is developing' }),
+  B('SIRIUS', 'Review: possibly personal', { include: false, categories: BIZ_CATS, note: 'Include only if used for the business' }),
   // Firearms research (business share)
   B("CARL'?S JR", 'Business meals (50% deductible)', { categories: ['Guns'], share: 'firearms', meal: true, note: 'Lunch on range trips' }),
   B('USCCA|DELTA DEFENSE', 'Firearms training: memberships & insurance', { categories: ['Guns', ...OTHER], share: 'firearms' }),
