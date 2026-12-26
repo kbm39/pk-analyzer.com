@@ -118,3 +118,9 @@
 .wl-prop { border: 1.5px solid var(--teal); background: #f0fdfa; border-radius: 12px; padding: .75rem .9rem; display: flex; flex-direction: column; gap: .35rem; align-items: flex-start; }
 .wl-prop span:not(.wl-chip) { color: var(--soft); font-size: .85rem; }
 @media (max-width: 860px) { .wl-talk { grid-template-columns: 1fr; } }
+
+.wl-sec-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+.wl-sec-card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 1.2rem 1.3rem; }
+.wl-sec-card h3 { font-size: 1.05rem; margin-bottom: .5rem; color: var(--teal-dk); }
+.wl-sec-card p { font-size: .93rem; margin: 0; }
+@media (max-width: 860px) { .wl-sec-grid { grid-template-columns: 1fr; } }

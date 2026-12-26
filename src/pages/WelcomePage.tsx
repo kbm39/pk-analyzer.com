@@ -36,6 +36,7 @@ export default function WelcomePage() {
           <nav>
             <a href="#how">How it works</a>
             <a href="#tax">Tax time</a>
+            <a href="#security">Security</a>
             <Link to="/login" className="wl-btn wl-btn-sm">Sign in</Link>
           </nav>
         </div>
@@ -295,6 +296,42 @@ export default function WelcomePage() {
                 moved to the right place, and every line traced to its card and statement.
               </p>
             </figure>
+          </div>
+        </div>
+      </section>
+
+      <section id="security" className="wl-sec wl-alt">
+        <div className="wl-wrap">
+          <p className="wl-step">7</p>
+          <h2>How your data is protected</h2>
+          <p className="wl-lead">
+            Financial records deserve care. Here is exactly what protects yours, and who provides each part.
+          </p>
+          <div className="wl-sec-grid">
+            <div className="wl-sec-card">
+              <h3>Only you can see your records</h3>
+              <p>Every table in the database has row-level security: rules inside the database itself that let a signed-in account read and change only its own transactions, categories and payee rules. Another account cannot see yours, even by mistake.</p>
+            </div>
+            <div className="wl-sec-card">
+              <h3>Encrypted in storage and in transit</h3>
+              <p>Your data is stored with Supabase, which encrypts it at rest with AES-256, the standard banks use. Every page and request travels over HTTPS (TLS), so nothing crosses the internet in plain text.</p>
+            </div>
+            <div className="wl-sec-card">
+              <h3>Built on independently audited providers</h3>
+              <p>Supabase (the database) and Vercel (the hosting) each hold a SOC 2 Type 2 report: an outside CPA firm checked their security controls over months, not just on one day. PK Analyzer runs on those providers; it does not hold its own SOC 2 report.</p>
+            </div>
+            <div className="wl-sec-card">
+              <h3>No bank passwords, no card numbers</h3>
+              <p>You upload statements you already have. PK Analyzer never asks for your bank login and never stores card numbers. The statement files themselves are not kept; only the transactions read from them are saved.</p>
+            </div>
+            <div className="wl-sec-card">
+              <h3>AI that does not learn from your data</h3>
+              <p>Statements that need reading, and questions you ask the assistant, go to Anthropic through its paid business service, whose terms bar training its models on customer content.</p>
+            </div>
+            <div className="wl-sec-card">
+              <h3>Nothing changes without you</h3>
+              <p>The assistant reads your records using your own sign-in, so the same database rules apply to it. It can only propose changes; your records change when you press Apply. Passwords are handled by Supabase sign-in and are never visible to PK Analyzer.</p>
+            </div>
           </div>
         </div>
       </section>
