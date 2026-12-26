@@ -11,6 +11,8 @@ import AnalyzerPage from './pages/AnalyzerPage'
 import WelcomePage from './pages/WelcomePage'
 import TaxPage from './pages/TaxPage'
 import ReportsPage from './pages/ReportsPage'
+import SubscribePage from './pages/SubscribePage'
+import { getBillingStatus } from './lib/billing'
 import { supabase } from './lib/supabase'
 
 function AuthGuard({
@@ -23,6 +25,33 @@ function AuthGuard({
   if (!session) {
     return <Navigate to="/login" replace />
   }
+  return <>{children}</>
+}
+
+// Signed in AND a member (or on the free list). Others go to the Subscribe page.
+function MemberGuard({ session, children }: { session: Session | null; children: React.ReactNode }) {
+  const [state, setState] = useState<'checking' | 'ok' | 'subscribe'>('checking')
+  useEffect(() => {
+    if (!session) return
+    let live = true
+    const force = new URLSearchParams(window.location.search).has('welcome')
+    getBillingStatus(force)
+      .then((s) => live && setState(s.membership.active ? 'ok' : 'subscribe'))
+      // If the check itself fails, do not lock a member out.
+      .catch(() => live && setState('ok'))
+    return () => {
+      live = false
+    }
+  }, [session])
+  if (!session) return <Navigate to="/login" replace />
+  if (state === 'checking') {
+    return (
+      <main className="page auth-page">
+        <h1>Loading...</h1>
+      </main>
+    )
+  }
+  if (state === 'subscribe') return <Navigate to="/subscribe" replace />
   return <>{children}</>
 }
 
@@ -120,32 +149,40 @@ export default function App() {
         <Route
           path="/dashboard"
           element={
-            <AuthGuard session={session}>
+            <MemberGuard session={session}>
               <DashboardPage />
-            </AuthGuard>
+            </MemberGuard>
           }
         />
         <Route
           path="/reports"
           element={
-            <AuthGuard session={session}>
+            <MemberGuard session={session}>
               <ReportsPage />
-            </AuthGuard>
+            </MemberGuard>
           }
         />
         <Route
           path="/tax"
           element={
-            <AuthGuard session={session}>
+            <MemberGuard session={session}>
               <TaxPage />
-            </AuthGuard>
+            </MemberGuard>
           }
         />
         <Route
           path="/analyzer"
           element={
-            <AuthGuard session={session}>
+            <MemberGuard session={session}>
               <AnalyzerPage />
+            </MemberGuard>
+          }
+        />
+        <Route
+          path="/subscribe"
+          element={
+            <AuthGuard session={session}>
+              <SubscribePage />
             </AuthGuard>
           }
         />

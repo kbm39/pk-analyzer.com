@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { type SupabaseClient } from '@supabase/supabase-js'
+import { membershipFor, supabaseFor } from './_billing.js'
 
 /*
   The assistant reads the signed-in user's transactions through Supabase with the
@@ -151,21 +152,6 @@ How to help:
 - The app also has a Reports page: P&K month by month (royalties saved from KDP reports against business costs), Amazon ads against royalties, subscriptions and repeat charges, spending by category year over year, and a balance sheet. Saved royalties and balance sheet items are in get_tax_settings (royalties, balance_sheet). Statements do not show account balances, so never invent a balance sheet value: ask, and propose a balance_item only with a figure the user gave.
 - Write "Internal Revenue Service" rather than "IRS".
 - Do not use em dashes or en dashes.`
-
-function supabaseFor(token: string, body: Record<string, unknown>): SupabaseClient | null {
-  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || (typeof body.supabaseUrl === 'string' ? body.supabaseUrl : '')
-  const key = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || (typeof body.supabaseAnonKey === 'string' ? body.supabaseAnonKey : '')
-  if (!url || !key) return null
-  try {
-    if (!new URL(url).hostname.endsWith('.supabase.co')) return null
-  } catch {
-    return null
-  }
-  return createClient(url, key, {
-    global: { headers: { Authorization: `Bearer ${token}` } },
-    auth: { persistSession: false, autoRefreshToken: false },
-  })
-}
 
 function applyFilters(q: any, f: Filters) {
   if (f.query) {
@@ -330,6 +316,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!db) return res.status(500).json({ error: 'Server missing Supabase settings' })
   const { data: userData, error: userError } = await db.auth.getUser(token)
   if (userError || !userData?.user) return res.status(401).json({ error: 'Please sign in again.' })
+  try {
+    if (!(await membershipFor(userData.user)).active) return res.status(402).json({ error: 'Your membership is not active. Open the Subscribe page to start or renew it.' })
+  } catch (e) {
+    return res.status(500).json({ error: 'Could not check your membership. Please try again.' })
+  }
 
   const history = Array.isArray(body.messages) ? body.messages : []
   const messages: any[] = history

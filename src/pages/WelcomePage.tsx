@@ -55,9 +55,7 @@ export default function WelcomePage() {
           <div className="wl-cta">
             <a className="wl-btn" href="#tour">Watch the 3-minute tour</a>
             <Link to="/login" className="wl-btn wl-btn-ghost">Sign in</Link>
-            <a className="wl-btn wl-btn-ghost" href="mailto:kmartin@pandkpublications.com?subject=PK%20Analyzer%20access">
-              Request access
-            </a>
+            <Link to="/signup" className="wl-btn wl-btn-ghost">Start free trial</Link>
           </div>
           <div className="wl-stats">
             {stats.map((s) => (
@@ -358,9 +356,9 @@ export default function WelcomePage() {
       <section className="wl-end">
         <div className="wl-wrap">
           <h2>Stop sorting statements by hand.</h2>
-          <p>PK Analyzer is in private use. Ask for access and we will set you up.</p>
+          <p>Try it free for 14 days. Then $14.99 a month, or $149 a year. Cancel any time.</p>
           <div className="wl-cta">
-            <a className="wl-btn" href="mailto:kmartin@pandkpublications.com?subject=PK%20Analyzer%20access">Request access</a>
+            <Link to="/signup" className="wl-btn">Start free trial</Link>
             <Link to="/login" className="wl-btn wl-btn-ghost">Sign in</Link>
           </div>
           <p className="wl-note">

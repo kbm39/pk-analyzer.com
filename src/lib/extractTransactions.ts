@@ -1,3 +1,4 @@
+import { supabase } from './supabase'
 import pdfWorkerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 export type ParsedTransaction = {
@@ -965,10 +966,11 @@ async function parseWithClaude(buffer: ArrayBuffer): Promise<ParsedTransaction[]
 
   let res: Response
   try {
+    const token = supabase ? (await supabase.auth.getSession()).data.session?.access_token : undefined
     res = await fetch('/api/parse-transactions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pdfBase64 }),
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ pdfBase64, supabaseUrl: import.meta.env.VITE_SUPABASE_URL, supabaseAnonKey: import.meta.env.VITE_SUPABASE_ANON_KEY }),
     })
   } catch (e) {
     lastPdfProblem = `Could not reach the statement reader (${String(e)}).`

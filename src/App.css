@@ -750,3 +750,19 @@ button.danger-small:hover {
 .rp-head td { font-weight: 700; background: #f1f5f9; }
 .rp-bs h3 { margin: 1.2rem 0 .3rem; }
 .rp-bs-form { flex-wrap: wrap; margin-top: 1rem; }
+
+/* Subscribe page */
+.sub-intro { max-width: 640px; margin: 0 0 20px; }
+.sub-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; max-width: 760px; }
+.sub-plan { position: relative; display: flex; flex-direction: column; gap: 10px; }
+.sub-plan h2 { margin: 0; }
+.sub-plan ul { margin: 4px 0 8px; padding-left: 20px; line-height: 1.7; flex: 1; }
+.sub-plan button { width: 100%; }
+.sub-price { font-size: 34px; font-weight: 700; margin: 0; }
+.sub-price span { font-size: 16px; font-weight: 400; opacity: 0.7; }
+.sub-save { margin: 0; color: #15803d; font-weight: 600; }
+.sub-best { border: 2px solid #2563eb; }
+.sub-tag { position: absolute; top: -12px; right: 16px; background: #2563eb; color: #fff; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
+.sub-alert { border-left: 4px solid #2563eb; }
+.sub-fine { margin-top: 20px; max-width: 640px; }
+button.link-button { background: none; border: none; padding: 0; color: #2563eb; text-decoration: underline; cursor: pointer; font: inherit; }

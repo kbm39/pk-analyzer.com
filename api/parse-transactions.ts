@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
+import { membershipFor, userFromRequest } from './_billing.js'
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
@@ -9,6 +10,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!apiKey) {
     console.error('Missing ANTHROPIC_API_KEY')
     return res.status(500).json({ error: 'Server missing ANTHROPIC_API_KEY' })
+  }
+
+  const who = await userFromRequest(req.headers.authorization, (req.body ?? {}) as Record<string, unknown>)
+  if ('error' in who) return res.status(who.status).json({ error: who.error })
+  try {
+    if (!(await membershipFor(who.user)).active) {
+      return res.status(402).json({ error: 'Your membership is not active. Open the Subscribe page to start or renew it.' })
+    }
+  } catch {
+    return res.status(500).json({ error: 'Could not check your membership. Please try again.' })
   }
 
   const { pdfBase64 } = req.body ?? {}
