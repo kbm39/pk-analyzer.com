@@ -2,8 +2,23 @@ import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 
 type Sample = { date: string; description: string; amount: number; category: string }
+type TaxRuleIn = {
+  match: string
+  categories?: string[]
+  amounts?: number[]
+  section: string
+  line: string
+  include: boolean
+  share?: 'firearms' | number
+  meal?: boolean
+  note?: string
+}
 type Change = {
-  kind: 'recategorize' | 'set_account' | 'payee_rule'
+  kind: 'recategorize' | 'set_account' | 'payee_rule' | 'tax_rule' | 'tax_setting'
+  rule?: TaxRuleIn
+  setting?: 'firearms_pct' | 'mileage_rate'
+  value?: number
+  year?: string
   transaction_ids?: number[]
   to_category?: string
   to_account?: string
@@ -27,10 +42,14 @@ export default function AssistantPanel({
   userId,
   categories,
   onApplied,
+  ask: askRequest,
+  context,
 }: {
   userId: string | null
   categories: string[]
   onApplied: (message: string) => void
+  ask?: { text: string; n: number } | null
+  context?: string
 }) {
   const [open, setOpen] = useState(false)
   const [messages, setMessages] = useState<Message[]>([])
@@ -42,6 +61,14 @@ export default function AssistantPanel({
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, busy])
+
+  useEffect(() => {
+    if (askRequest?.text) {
+      setOpen(true)
+      void ask(askRequest.text)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askRequest?.n])
 
   const ask = async (text: string) => {
     const question = text.trim()
@@ -69,6 +96,7 @@ export default function AssistantPanel({
                   ']'
                 : ''),
           })),
+          context,
           supabaseUrl: import.meta.env.VITE_SUPABASE_URL,
           supabaseAnonKey: import.meta.env.VITE_SUPABASE_ANON_KEY,
         }),
@@ -122,6 +150,19 @@ export default function AssistantPanel({
           }
           moved += c.transaction_ids.length
         }
+        if ((c.kind === 'tax_rule' && c.rule) || (c.kind === 'tax_setting' && c.setting)) {
+          const { data: row } = await supabase.from('tax_settings').select('settings').eq('user_id', userId).maybeSingle()
+          const current = ((row as { settings?: Record<string, any> } | null)?.settings ?? {}) as Record<string, any>
+          const next: Record<string, any> = { ...current }
+          if (c.kind === 'tax_rule' && c.rule) next.rules = [c.rule, ...((current.rules as unknown[]) ?? [])]
+          if (c.kind === 'tax_setting' && c.setting === 'firearms_pct' && typeof c.value === 'number') next.firearms_pct = c.value
+          if (c.kind === 'tax_setting' && c.setting === 'mileage_rate' && typeof c.value === 'number' && c.year) {
+            next.mileage_rates = { ...(current.mileage_rates ?? {}), [c.year]: c.value }
+          }
+          const { error: e } = await supabase.from('tax_settings').upsert({ user_id: userId, settings: next, updated_at: new Date().toISOString() })
+          if (e) throw e
+          rules += 1
+        }
         if (c.kind === 'payee_rule' && c.pattern && c.to_category) {
           const { data: existing } = await supabase
             .from('payee_rules')
@@ -141,7 +182,7 @@ export default function AssistantPanel({
           rules += 1
         }
       }
-      const result = [moved ? `${moved} transaction${moved === 1 ? '' : 's'} updated` : '', rules ? `${rules} payee rule${rules === 1 ? '' : 's'} saved` : '']
+      const result = [moved ? `${moved} transaction${moved === 1 ? '' : 's'} updated` : '', rules ? `${rules} rule${rules === 1 ? '' : 's'} saved` : '']
         .filter(Boolean)
         .join(', ')
       setProposal(mi, pi, { status: 'applied', result })
@@ -192,6 +233,17 @@ export default function AssistantPanel({
                       <p><b>Move {c.count} transaction{c.count === 1 ? '' : 's'}</b> to <b>{c.to_category}</b></p>
                     ) : c.kind === 'set_account' ? (
                       <p><b>Relabel {c.count} transaction{c.count === 1 ? '' : 's'}</b> as <b>{c.to_account}</b></p>
+                    ) : c.kind === 'tax_rule' && c.rule ? (
+                      <p>
+                        <b>Tax rule:</b> charges matching "{c.rule.match || 'any'}"{c.rule.categories?.length ? ` in ${c.rule.categories.join(', ')}` : ''}
+                        {c.rule.amounts?.length ? ` for $${c.rule.amounts.join(' or $')}` : ''} go to <b>{c.rule.line}</b> ({c.rule.include ? 'counted' : 'not counted'}
+                        {typeof c.rule.share === 'number' ? `, ${Math.round(c.rule.share * 100)}% business` : c.rule.share === 'firearms' ? ', at the range share' : ''})
+                      </p>
+                    ) : c.kind === 'tax_setting' ? (
+                      <p>
+                        <b>Tax setting:</b>{' '}
+                        {c.setting === 'firearms_pct' ? `range costs at a ${Math.round((c.value ?? 0) * 100)}% business share` : `IRS mileage rate for ${c.year}: $${c.value} a mile`}
+                      </p>
                     ) : (
                       <p><b>New rule:</b> file payees containing "{c.pattern}" under <b>{c.to_category}</b></p>
                     )}

@@ -28,6 +28,8 @@ type Change =
   | { kind: 'recategorize'; transaction_ids: number[]; to_category: string; reason?: string }
   | { kind: 'set_account'; transaction_ids: number[]; to_account: string; reason?: string }
   | { kind: 'payee_rule'; pattern: string; to_category: string; reason?: string }
+  | { kind: 'tax_rule'; rule: Record<string, unknown>; reason?: string }
+  | { kind: 'tax_setting'; setting: 'firearms_pct' | 'mileage_rate'; value: number; year?: string; reason?: string }
 
 type Proposal = {
   summary: string
@@ -66,9 +68,14 @@ const TOOLS = [
     input_schema: { type: 'object', properties: {} },
   },
   {
+    name: 'get_tax_settings',
+    description: "The user's saved tax report settings: range (firearms) business share, IRS mileage rates by year, range destinations, business income by year, and tax rules saved from earlier conversations.",
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
     name: 'propose_changes',
     description:
-      'Propose changes for the user to approve. Nothing changes until the user presses Apply. Use transaction ids from search_transactions. Kinds: "recategorize" (move transactions to a category), "set_account" (relabel which card or account), "payee_rule" (file future charges whose description contains the pattern into a category).',
+      'Propose changes for the user to approve. Nothing changes until the user presses Apply. Use transaction ids from search_transactions. Kinds: "recategorize" (move transactions to a category), "set_account" (relabel which card or account), "payee_rule" (file future charges whose description contains the pattern into a category), "tax_rule" (how the tax report treats matching charges, now and in future years), "tax_setting" (firearms_pct: range business share 0 to 1; mileage_rate: IRS rate in dollars per mile for a year).',
     input_schema: {
       type: 'object',
       properties: {
@@ -84,6 +91,25 @@ const TOOLS = [
               to_account: { type: 'string' },
               pattern: { type: 'string', description: 'For payee_rule: lowercase words from the description, like "clubcorp"' },
               reason: { type: 'string' },
+              rule: {
+                type: 'object',
+                description: 'For tax_rule',
+                properties: {
+                  match: { type: 'string', description: 'Regular expression matched against the payee description, case-insensitive, e.g. "CLUBCORP" or "^CHECK"' },
+                  categories: { type: 'array', items: { type: 'string' }, description: 'Only for transactions in these categories (optional)' },
+                  amounts: { type: 'array', items: { type: 'number' }, description: 'Only these exact dollar amounts, positive (optional)' },
+                  section: { type: 'string', enum: ['business', 'medical', 'charity', 'itemized', 'exclude'] },
+                  line: { type: 'string', description: 'Business tax line (e.g. "Software, AI tools & subscriptions", "Advertising & marketing", "Contract labor (freelancers)", "Legal & professional services", "Office expense, postage & printing", "Other P&K business expenses"), or a medical group ("Likely deductible medical", "Prescribed exercise (needs doctor letter)", "Needs a receipt", "Probably not deductible", "Not medical (misfiled)")' },
+                  include: { type: 'boolean', description: 'Whether it counts toward the totals' },
+                  share: { description: 'Business share 0 to 1, or "firearms" to use the range share' },
+                  meal: { type: 'boolean', description: 'Business meal: 50% limit' },
+                  note: { type: 'string' },
+                },
+                required: ['match', 'section', 'line', 'include'],
+              },
+              setting: { type: 'string', enum: ['firearms_pct', 'mileage_rate'] },
+              value: { type: 'number' },
+              year: { type: 'string' },
             },
             required: ['kind'],
           },
@@ -108,6 +134,8 @@ How to help:
 - On tax questions, explain the general rule and what records would support it, say what the person should confirm with their accountant, and say that you are not a tax advisor. Do not decide for them what is deductible when it depends on facts only they know: ask.
 - When the conversation settles how something should be filed, call propose_changes with the exact transaction ids (search first). Also propose a payee_rule when future charges from that payee should be filed the same way.
 - Never say a change has been made. Changes happen only when the user presses Apply on your proposal.
+- The app has a Tax report page. It sorts a year into business (Schedule C) lines, medical, charity and other itemized items using built-in rules plus the user's saved tax rules (get_tax_settings). When a talk settles how a kind of charge should be treated at tax time, propose a tax_rule so the report and future years follow it; when it settles the range business share or a mileage rate, propose a tax_setting. Recategorize transactions too when the category itself is wrong.
+- Write "Internal Revenue Service" rather than "IRS".
 - Do not use em dashes or en dashes.`
 
 function supabaseFor(token: string, body: Record<string, unknown>): SupabaseClient | null {
@@ -200,9 +228,43 @@ async function runTool(db: SupabaseClient, name: string, input: any, proposals: 
     ])
     return { categories: (cats ?? []).map((c: any) => c.name), payee_rules: rules ?? [] }
   }
+  if (name === 'get_tax_settings') {
+    const { data } = await db.from('tax_settings').select('settings').maybeSingle()
+    return { settings: (data as any)?.settings ?? {}, note: 'Empty fields fall back to the built-in defaults: range share 50%, mileage rates 2025 $0.70 and 2026 $0.725.' }
+  }
   if (name === 'propose_changes') {
     const changes: Proposal['changes'] = []
     for (const c of (Array.isArray(input.changes) ? input.changes : []).slice(0, 10)) {
+      if (c.kind === 'tax_rule' && c.rule && typeof c.rule.line === 'string' && typeof c.rule.section === 'string') {
+        try {
+          new RegExp(String(c.rule.match ?? ''), 'i')
+        } catch {
+          continue
+        }
+        const r = c.rule
+        changes.push({
+          kind: 'tax_rule',
+          reason: c.reason,
+          rule: {
+            match: String(r.match ?? '').slice(0, 200),
+            ...(Array.isArray(r.categories) && r.categories.length ? { categories: r.categories.map(String).slice(0, 10) } : {}),
+            ...(Array.isArray(r.amounts) && r.amounts.length ? { amounts: r.amounts.map(Number).filter(Number.isFinite).slice(0, 10) } : {}),
+            section: ['business', 'medical', 'charity', 'itemized', 'exclude'].includes(r.section) ? r.section : 'business',
+            line: String(r.line).slice(0, 80),
+            include: Boolean(r.include),
+            ...(r.share === 'firearms' || (typeof r.share === 'number' && r.share >= 0 && r.share <= 1) ? { share: r.share } : {}),
+            ...(r.meal ? { meal: true } : {}),
+            ...(r.note ? { note: String(r.note).slice(0, 200) } : {}),
+          },
+        })
+        continue
+      }
+      if (c.kind === 'tax_setting' && (c.setting === 'firearms_pct' || c.setting === 'mileage_rate') && typeof c.value === 'number') {
+        if (c.setting === 'firearms_pct' && (c.value < 0 || c.value > 1)) continue
+        if (c.setting === 'mileage_rate' && (!c.year || c.value <= 0 || c.value > 5)) continue
+        changes.push({ kind: 'tax_setting', setting: c.setting, value: c.value, year: c.year ? String(c.year) : undefined, reason: c.reason })
+        continue
+      }
       if (c.kind === 'payee_rule' && c.pattern && c.to_category) {
         changes.push({ kind: 'payee_rule', pattern: String(c.pattern).toLowerCase().slice(0, 80), to_category: String(c.to_category).slice(0, 60), reason: c.reason })
         continue
@@ -257,7 +319,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const r = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model: MODEL, max_tokens: 2500, system: SYSTEM, tools: TOOLS, messages }),
+        body: JSON.stringify({
+          model: MODEL,
+          max_tokens: 2500,
+          system: SYSTEM + (typeof body.context === 'string' && body.context ? `\n\nWhere the user is now: ${body.context.slice(0, 1000)}` : ''),
+          tools: TOOLS,
+          messages,
+        }),
       })
       const data = (await r.json()) as any
       if (!r.ok) {

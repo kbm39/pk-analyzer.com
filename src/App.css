@@ -710,3 +710,26 @@ button.danger-small:hover {
 
 .rules-toggle { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; margin-top: .75rem; }
 .rules-toggle input { flex: 1; min-width: 220px; }
+
+/* Tax report */
+.tax-bar { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
+.tax-head { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1rem; }
+.tax-head div { display: flex; flex-direction: column; gap: .2rem; }
+.tax-head span { color: var(--muted); font-size: .85rem; }
+.tax-head strong { font-size: 1.35rem; }
+.tax-head .neg { color: #b42318; }
+.tax-questions { padding-left: 1.2rem; }
+.tax-questions li { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; padding: .7rem 0; border-bottom: 1px solid var(--line); }
+.tax-questions li p { margin: .2rem 0 0; font-size: .88rem; }
+.tax-amt { margin-left: .6rem; font-weight: 600; color: var(--muted); }
+.tax-table { width: 100%; border-collapse: collapse; margin: .5rem 0; }
+.tax-table th, .tax-table td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.tax-table td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tax-table tr.total td { font-weight: 700; border-top: 2px solid var(--text); }
+.tax-table p { margin: .15rem 0 0; font-size: .8rem; }
+@media (max-width: 860px) { .tax-head { grid-template-columns: repeat(2, 1fr); } }
+@media print {
+  .no-print, .ai-launch, .ai-panel, .page-nav { display: none !important; }
+  .tax-page details { display: block; }
+  .card { box-shadow: none; break-inside: avoid; }
+}

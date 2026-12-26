@@ -16,6 +16,7 @@ export default function DashboardPage() {
         <h1>Dashboard</h1>
         <nav className="page-nav">
           <Link to="/analyzer">Go to Analyzer</Link>
+          <Link to="/tax">Tax report</Link>
           <button type="button" className="secondary" onClick={handleSignOut}>
             Sign Out
           </button>
