@@ -75,7 +75,7 @@ export default function SignupPage() {
       {message ? <p className="status success">{message}</p> : null}
 
       <div className="auth-links">
-        <Link to="/">Back to sign in</Link>
+        <Link to="/login">Back to sign in</Link>
       </div>
     </main>
   )

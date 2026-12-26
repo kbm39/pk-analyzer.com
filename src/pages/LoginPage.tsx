@@ -74,6 +74,8 @@ export default function LoginPage() {
         <Link to="/forgot-password">Forgot password?</Link>
         <span>·</span>
         <Link to="/signup">Sign up</Link>
+        <span>·</span>
+        <Link to="/welcome">What is PK Analyzer?</Link>
       </div>
     </main>
   )

@@ -8,6 +8,7 @@ import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import ResetPasswordPage from './pages/ResetPasswordPage'
 import DashboardPage from './pages/DashboardPage'
 import AnalyzerPage from './pages/AnalyzerPage'
+import WelcomePage from './pages/WelcomePage'
 import { supabase } from './lib/supabase'
 
 function AuthGuard({
@@ -18,7 +19,7 @@ function AuthGuard({
   children: React.ReactNode
 }) {
   if (!session) {
-    return <Navigate to="/" replace />
+    return <Navigate to="/login" replace />
   }
   return <>{children}</>
 }
@@ -80,6 +81,16 @@ export default function App() {
       <Routes>
         <Route
           path="/"
+          element={
+            <GuestGuard session={session}>
+              <WelcomePage />
+            </GuestGuard>
+          }
+        />
+        {/* Public explanation page, open whether or not the visitor is signed in. */}
+        <Route path="/welcome" element={<WelcomePage />} />
+        <Route
+          path="/login"
           element={
             <GuestGuard session={session}>
               <LoginPage />
